@@ -89,6 +89,9 @@ Route::middleware('auth:sanctum')->group(function () {
             ->whereNumber('step')
             ->middleware('permission:users.create,users.update');
         Route::patch('users/{user}/access', [AdminUserController::class, 'updateAccess'])->middleware('permission:users.update');
+        Route::patch('users/{user}/profile', [AdminUserController::class, 'updateProfile'])
+            ->whereNumber('user')
+            ->middleware('permission:users.update');
         Route::post('users/{user}/access-card', [AdminAccessCardController::class, 'enroll'])->whereNumber('user');
         Route::get('users/{user}/enrollments', [AdminCourseEnrollmentController::class, 'index'])->whereNumber('user')->middleware('permission:courses.view');
         Route::post('users/{user}/enrollments', [AdminCourseEnrollmentController::class, 'store'])->whereNumber('user')->middleware('permission:courses.manage');

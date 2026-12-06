@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\Admin\MobileVerificationController;
 use App\Http\Requests\Admin\SaveUserRegistrationStepRequest;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateAccessRequest;
+use App\Http\Requests\Admin\UpdateUserProfileRequest;
 use App\Http\Resources\UserResource;
 use App\Models\GateTransit;
 use App\Models\User;
@@ -410,6 +411,88 @@ class UserController extends Controller
                 : 'هیچ کاربری حذف نشد.',
             'deleted' => $deleted,
             'skipped' => $skipped,
+        ]);
+    }
+
+    public function updateProfile(UpdateUserProfileRequest $request, User $user): JsonResponse
+    {
+        $actor = $request->user();
+        $this->assertCanManage($actor, $user);
+
+        if (! $user->isMember()) {
+            abort(403, 'فقط پرونده کاربران عادی از این بخش ویرایش می‌شود.');
+        }
+
+        $fields = [
+            'first_name', 'last_name', 'father_name', 'issued_from', 'national_code', 'birth_date', 'gender',
+            'education_level', 'mobile', 'landline', 'emergency_phone_1', 'emergency_phone_2', 'address',
+            'province_id', 'city_id', 'district_id', 'referral_source', 'referral_other',
+            'has_illness', 'illness_skin', 'illness_skin_description', 'illness_respiratory',
+            'illness_respiratory_description', 'illness_cardiac', 'illness_cardiac_description',
+            'illness_other', 'illness_other_description', 'takes_medication', 'medication',
+            'has_sport_history', 'previous_coach', 'history_duration', 'previous_club',
+        ];
+
+        $payload = [];
+        foreach ($fields as $field) {
+            if ($request->exists($field)) {
+                $payload[$field] = $request->input($field);
+            }
+        }
+
+        if ($payload === []) {
+            return response()->json([
+                'message' => 'هیچ فیلدی برای ذخیره ارسال نشده است.',
+            ], 422);
+        }
+
+        if (array_key_exists('mobile', $payload) && $payload['mobile'] !== $user->mobile) {
+            $payload['phone_verified_at'] = null;
+        }
+
+        if (($payload['referral_source'] ?? $user->referral_source?->value) !== 'other') {
+            if (array_key_exists('referral_source', $payload) || array_key_exists('referral_other', $payload)) {
+                $payload['referral_other'] = ($payload['referral_source'] ?? $user->referral_source?->value) === 'other'
+                    ? ($payload['referral_other'] ?? $user->referral_other)
+                    : null;
+            }
+        }
+
+        if (array_key_exists('has_illness', $payload) && ! $payload['has_illness']) {
+            $payload['illness_skin'] = false;
+            $payload['illness_skin_description'] = null;
+            $payload['illness_respiratory'] = false;
+            $payload['illness_respiratory_description'] = null;
+            $payload['illness_cardiac'] = false;
+            $payload['illness_cardiac_description'] = null;
+            $payload['illness_other'] = false;
+            $payload['illness_other_description'] = null;
+        }
+
+        if (array_key_exists('takes_medication', $payload) && ! $payload['takes_medication']) {
+            $payload['medication'] = null;
+        }
+
+        if (array_key_exists('has_sport_history', $payload) && ! $payload['has_sport_history']) {
+            $payload['previous_coach'] = null;
+            $payload['history_duration'] = null;
+            $payload['previous_club'] = null;
+        }
+
+        $user->fill($payload);
+        $user->save();
+
+        Log::channel('admin')->info('User profile updated', [
+            'actor_id' => $actor->id,
+            'user_id' => $user->id,
+            'fields' => array_keys($payload),
+        ]);
+
+        $user->load(['introducer', 'roles.permissions', 'permissions', 'province', 'city', 'district', 'kinships.relative']);
+
+        return response()->json([
+            'message' => 'اطلاعات پرونده ذخیره شد.',
+            'user' => new UserResource($user),
         ]);
     }
 

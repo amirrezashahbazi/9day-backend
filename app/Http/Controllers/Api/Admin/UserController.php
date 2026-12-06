@@ -181,10 +181,11 @@ class UserController extends Controller
         }
 
         $mobile = $request->string('mobile')->toString();
-        $skipPhone = $request->boolean('skip_phone_verification');
+        $federationInquiry = $request->boolean('federation_inquiry');
+        $skipPhone = $request->boolean('skip_phone_verification') || $federationInquiry;
         $phoneVerified = Cache::pull(MobileVerificationController::cacheKey($mobile), false);
 
-        $user = DB::transaction(function () use ($request, $actor, $role, $mobile, $skipPhone, $phoneVerified) {
+        $user = DB::transaction(function () use ($request, $actor, $role, $mobile, $skipPhone, $phoneVerified, $federationInquiry) {
             $user = new User([
                 'mobile' => $mobile,
                 'first_name' => $request->input('first_name'),
@@ -192,7 +193,10 @@ class UserController extends Controller
                 'registration_step' => 0,
                 'introduced_by' => $actor->id,
                 'password' => $role === UserRole::Admin ? $request->input('password') : null,
-                'phone_verified_at' => $skipPhone ? null : ($phoneVerified ? now() : null),
+                // Inquiry registrations skip OTP; badge is hidden via federation_inquiry in the panel.
+                'phone_verified_at' => ($federationInquiry || $skipPhone) ? null : ($phoneVerified ? now() : null),
+                'federation_inquiry' => $federationInquiry,
+                'federation_inquired_at' => $federationInquiry ? now() : null,
             ]);
 
             $user->status = UserStatus::Active;

@@ -51,6 +51,7 @@ class StoreUserRequest extends FormRequest
             'password' => [Rule::requiredIf(fn () => $this->input('role') === 'admin'), 'nullable', 'string', 'min:8', 'max:100'],
             'grant_access' => ['required', 'boolean'],
             'skip_phone_verification' => ['sometimes', 'boolean'],
+            'federation_inquiry' => ['sometimes', 'boolean'],
         ];
     }
 
@@ -68,7 +69,7 @@ class StoreUserRequest extends FormRequest
                 return;
             }
 
-            $skip = $this->boolean('skip_phone_verification');
+            $skip = $this->boolean('skip_phone_verification') || $this->boolean('federation_inquiry');
             $verified = Cache::has(MobileVerificationController::cacheKey($mobile));
 
             if (! $skip && ! $verified) {

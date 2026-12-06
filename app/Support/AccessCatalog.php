@@ -22,6 +22,11 @@ class AccessCatalog
                 Permission::LanesManage,
                 Permission::TimeSlotsManage,
             ],
+            UserRole::FinanceManager, UserRole::Reporter => [
+                Permission::PanelAccess,
+                Permission::ReportsView,
+                Permission::CoursesView,
+            ],
             UserRole::LaneRenter => [
                 Permission::LanesMembers,
             ],

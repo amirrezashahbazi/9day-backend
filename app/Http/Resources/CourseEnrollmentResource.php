@@ -46,6 +46,20 @@ class CourseEnrollmentResource extends JsonResource
                 'first_name' => $this->enrolledBy->first_name,
                 'last_name' => $this->enrolledBy->last_name,
             ] : null),
+            'schedules' => $this->whenLoaded('schedules', fn () => $this->schedules
+                ->sortBy([
+                    fn ($row) => ['sat' => 0, 'sun' => 1, 'mon' => 2, 'tue' => 3, 'wed' => 4, 'thu' => 5, 'fri' => 6][$row->weekday] ?? 9,
+                    fn ($row) => (string) $row->starts_at,
+                ])
+                ->values()
+                ->map(fn ($row) => [
+                    'id' => $row->id,
+                    'weekday' => $row->weekday,
+                    'starts_at' => substr((string) $row->starts_at, 0, 5),
+                    'ends_at' => substr((string) $row->ends_at, 0, 5),
+                ])
+                ->all()),
+            'schedule_ids' => $this->whenLoaded('schedules', fn () => $this->schedules->pluck('id')->map(fn ($id) => (int) $id)->values()->all()),
         ];
     }
 }

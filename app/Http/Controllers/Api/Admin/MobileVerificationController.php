@@ -7,9 +7,11 @@ use App\Http\Requests\Auth\OtpRequest;
 use App\Http\Requests\Auth\VerifyOtpRequest;
 use App\Models\OtpCode;
 use App\Models\User;
+use App\Services\MeliPayamak;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class MobileVerificationController extends Controller
 {
@@ -31,20 +33,41 @@ class MobileVerificationController extends Controller
 
         $code = OtpCode::issue($mobile);
 
+        try {
+            app(MeliPayamak::class)->sendOtp($mobile, $code);
+        } catch (Throwable $exception) {
+            OtpCode::query()
+                ->where('mobile', $mobile)
+                ->whereNull('consumed_at')
+                ->update(['consumed_at' => now()]);
+
+            Log::channel('otp')->error('Admin OTP SMS failed', [
+                'mobile' => $mobile,
+                'actor_id' => $request->user()?->id,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return response()->json([
+                'message' => 'ارسال پیامک ناموفق بود. دوباره تلاش کنید.',
+            ], 502);
+        }
+
         Log::channel('otp')->info('Admin OTP issued for new user', [
             'mobile' => $mobile,
             'actor_id' => $request->user()?->id,
-            'code' => $code,
         ]);
 
-        Log::channel('stderr')->info('Admin OTP for '.$mobile.' is '.$code);
-
-        return response()->json([
+        $payload = [
             'message' => 'کد تایید ارسال شد.',
             'expires_in' => (int) config('registration.otp_ttl_seconds'),
             'resend_in' => (int) config('registration.otp_resend_seconds'),
-            'debug_code' => $code,
-        ]);
+        ];
+
+        if (app()->environment('local', 'testing')) {
+            $payload['debug_code'] = $code;
+        }
+
+        return response()->json($payload);
     }
 
     public function confirm(VerifyOtpRequest $request): JsonResponse

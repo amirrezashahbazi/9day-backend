@@ -11,6 +11,7 @@ use App\Models\GateTransit;
 use App\Models\LaneRental;
 use App\Models\User;
 use App\Support\AccessControlPayload;
+use App\Support\EnrollmentScheduleMatcher;
 use Illuminate\Support\Facades\DB;
 
 class GateTransitService
@@ -62,6 +63,15 @@ class GateTransitService
                 }
             }
 
+            // A card can be issued first for a lane rental and later pushed to the
+            // device for a course. Leading zeros also make two stored numbers look
+            // like one card, and the newest row may be the person without a course.
+            // The active course on this card wins over that older rental.
+            $courseHolder = $this->userWithActiveCourse($cardNumber);
+            if ($courseHolder) {
+                $user = $courseHolder;
+            }
+
             if ($user) {
                 $name = trim(collect([$user->first_name, $user->last_name])->filter()->implode(' '));
                 $userName = $name !== '' ? $name : $user->mobile;
@@ -79,7 +89,7 @@ class GateTransitService
             } else {
                 if ($user) {
                     $enrollment = CourseEnrollment::query()
-                        ->with('course')
+                        ->with(['course.schedules', 'schedules'])
                         ->where('user_id', $user->id)
                         ->where('status', EnrollmentStatus::Active->value)
                         ->lockForUpdate()
@@ -110,6 +120,11 @@ class GateTransitService
                     $reason = GateTransitReason::Exhausted;
                     $courseTitle = $enrollment->course?->title;
                     $sessionsRemainingAfter = 0;
+                } elseif (! app(EnrollmentScheduleMatcher::class)->allows($enrollment)) {
+                    // Outside the athlete's selected weekday/time windows — do not burn a session.
+                    $reason = GateTransitReason::OutsideSchedule;
+                    $courseTitle = $enrollment->course?->title;
+                    $sessionsRemainingAfter = (int) $enrollment->sessions_remaining;
                 } else {
                     // Atomic conditional decrement — refuse if another request already consumed last session.
                     $affected = CourseEnrollment::query()
@@ -202,7 +217,45 @@ class GateTransitService
     }
 
     /**
-     * A lane rental is charged on its own card. Leading zeros do not make it a different card.
+     * The person this card was last assigned to for a course, even if a newer
+     * user row shares the same number after leading zeros are stripped.
+     */
+    private function userWithActiveCourse(?string $cardNumber): ?User
+    {
+        if (! is_string($cardNumber) || $cardNumber === '') {
+            return null;
+        }
+
+        $canonical = AccessControlPayload::canonicalCard($cardNumber);
+        if ($canonical === '0') {
+            return null;
+        }
+
+        $userId = CourseEnrollment::query()
+            ->where('status', EnrollmentStatus::Active->value)
+            ->where(function ($query) use ($canonical) {
+                $query->whereRaw("ltrim(access_card_number, '0') = ?", [$canonical])
+                    ->orWhereIn('user_id', function ($inner) use ($canonical) {
+                        $inner->select('id')
+                            ->from('users')
+                            ->whereRaw("ltrim(access_card_number, '0') = ?", [$canonical])
+                            ->whereNull('deleted_at');
+                    });
+            })
+            ->orderByDesc('id')
+            ->lockForUpdate()
+            ->value('user_id');
+
+        if (! $userId) {
+            return null;
+        }
+
+        return User::query()->whereKey($userId)->lockForUpdate()->first();
+    }
+
+    /**
+     * A lane rental is charged on its own card, and only when that card has no active course.
+     * Leading zeros do not make it a different card.
      *
      * @return array{allowed: bool, reason: GateTransitReason, sessions_remaining: int, title: ?string, user: ?User, user_name: ?string}|null
      */

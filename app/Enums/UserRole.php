@@ -6,6 +6,8 @@ enum UserRole: string
 {
     case SuperAdmin = 'super_admin';
     case Admin = 'admin';
+    case FinanceManager = 'finance_manager';
+    case Reporter = 'reporter';
     case User = 'user';
     case Athlete = 'athlete';
     case LaneRenter = 'lane_renter';

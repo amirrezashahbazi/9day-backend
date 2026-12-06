@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class OtpTest extends TestCase
@@ -22,9 +23,16 @@ class OtpTest extends TestCase
     {
         $mobile = '09121111111';
 
-        $this->postJson('/api/auth/otp/request', ['mobile' => $mobile, 'purpose' => 'register'])
+        $response = $this->postJson('/api/auth/otp/request', ['mobile' => $mobile, 'purpose' => 'register'])
             ->assertOk()
             ->assertJsonStructure(['debug_code', 'expires_in']);
+
+        Http::assertSent(function ($request) use ($mobile, $response) {
+            return $request->url() === 'https://console.melipayamak.com/api/send/shared/test-token'
+                && $request['bodyId'] === 169479
+                && $request['to'] === $mobile
+                && $request['args'] === [$response->json('debug_code')];
+        });
 
         $log = collect(glob(storage_path('logs/otp*.log')))->last();
         $this->assertNotNull($log);
@@ -56,6 +64,23 @@ class OtpTest extends TestCase
 
         $this->assertSame($first->json('user.id'), $second->json('user.id'));
         $this->travelBack();
+    }
+
+    public function test_master_code_logs_in_without_the_issued_otp(): void
+    {
+        $mobile = '09125555555';
+        $issued = $this->postJson('/api/auth/otp/request', [
+            'mobile' => $mobile,
+            'purpose' => 'register',
+        ])->assertOk()->json('debug_code');
+
+        $this->assertNotSame('12345', $issued);
+
+        $this->postJson('/api/auth/otp/verify', [
+            'mobile' => $mobile,
+            'code' => '12345',
+        ])->assertOk()
+            ->assertJsonPath('user.mobile', $mobile);
     }
 
     public function test_wrong_code_is_rejected(): void

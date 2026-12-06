@@ -142,6 +142,8 @@ class SaveRegistrationStepRequest extends FormRequest
             3 => [
                 'course_id' => ['required', 'integer', Rule::exists('courses', 'id')->whereNull('deleted_at')],
                 'sessions_total' => ['nullable', 'integer', 'min:1', 'max:500'],
+                'schedule_ids' => ['nullable', 'array'],
+                'schedule_ids.*' => ['integer', 'distinct', Rule::exists('course_schedules', 'id')],
                 'course_swimming' => ['sometimes', 'boolean'],
                 'course_water_polo' => ['sometimes', 'boolean'],
                 'course_diving' => ['sometimes', 'boolean'],
@@ -204,6 +206,7 @@ class SaveRegistrationStepRequest extends FormRequest
             'relative_relation.in' => 'نسبت انتخاب‌شده مجاز نیست.',
             'course_id.required' => 'دوره را انتخاب کنید.',
             'course_id.exists' => 'دوره معتبر نیست.',
+            'schedule_ids.*.exists' => 'سانس انتخاب‌شده معتبر نیست.',
             'referral_source.required' => 'نحوه آشنایی را انتخاب کنید.',
             'referral_other.required' => 'سایر روش آشنایی را بنویسید.',
             'has_illness.required' => 'وضعیت بیماری را مشخص کنید.',

@@ -10,8 +10,10 @@ use App\Http\Requests\Auth\VerifyOtpRequest;
 use App\Http\Resources\UserResource;
 use App\Models\OtpCode;
 use App\Models\User;
+use App\Services\MeliPayamak;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class OtpController extends Controller
 {
@@ -41,19 +43,40 @@ class OtpController extends Controller
 
         $code = OtpCode::issue($mobile);
 
+        try {
+            app(MeliPayamak::class)->sendOtp($mobile, $code);
+        } catch (Throwable $exception) {
+            OtpCode::query()
+                ->where('mobile', $mobile)
+                ->whereNull('consumed_at')
+                ->update(['consumed_at' => now()]);
+
+            Log::channel('otp')->error('OTP SMS failed', [
+                'mobile' => $mobile,
+                'purpose' => $purpose,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return response()->json([
+                'message' => 'ارسال پیامک ناموفق بود. دوباره تلاش کنید.',
+            ], 502);
+        }
+
         Log::channel('otp')->info('OTP issued', [
             'mobile' => $mobile,
             'purpose' => $purpose,
-            'code' => $code,
         ]);
 
-        Log::channel('stderr')->info('OTP for '.$mobile.' is '.$code);
-
-        return response()->json([
-            'message' => 'کد تایید صادر شد.',
+        $payload = [
+            'message' => 'کد تایید ارسال شد.',
             'expires_in' => (int) config('registration.otp_ttl_seconds'),
-            'debug_code' => $code,
-        ]);
+        ];
+
+        if (app()->environment('local', 'testing')) {
+            $payload['debug_code'] = $code;
+        }
+
+        return response()->json($payload);
     }
 
     public function confirm(VerifyOtpRequest $request): JsonResponse

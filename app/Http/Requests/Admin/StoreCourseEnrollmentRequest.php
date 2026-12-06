@@ -18,6 +18,8 @@ class StoreCourseEnrollmentRequest extends FormRequest
             'course_id' => ['required', 'integer', Rule::exists('courses', 'id')->whereNull('deleted_at')],
             'sessions_total' => ['nullable', 'integer', 'min:1', 'max:500'],
             'renew_from_id' => ['nullable', 'integer', 'exists:course_enrollments,id'],
+            'schedule_ids' => ['nullable', 'array'],
+            'schedule_ids.*' => ['integer', 'distinct', Rule::exists('course_schedules', 'id')],
         ];
     }
 
@@ -28,6 +30,7 @@ class StoreCourseEnrollmentRequest extends FormRequest
             'course_id.exists' => 'دوره معتبر نیست.',
             'sessions_total.min' => 'تعداد جلسات حداقل ۱ است.',
             'sessions_total.max' => 'تعداد جلسات بیش از حد مجاز است.',
+            'schedule_ids.*.exists' => 'سانس انتخاب‌شده معتبر نیست.',
         ];
     }
 }

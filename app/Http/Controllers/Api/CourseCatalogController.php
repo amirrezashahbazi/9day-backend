@@ -28,6 +28,7 @@ class CourseCatalogController extends Controller
                 'min_age' => $course->min_age,
                 'max_age' => $course->max_age,
                 'schedules' => $course->schedules->map(fn ($row) => [
+                    'id' => $row->id,
                     'weekday' => $row->weekday,
                     'starts_at' => substr((string) $row->starts_at, 0, 5),
                     'ends_at' => substr((string) $row->ends_at, 0, 5),

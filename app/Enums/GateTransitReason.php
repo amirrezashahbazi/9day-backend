@@ -9,4 +9,5 @@ enum GateTransitReason: string
     case UserBlocked = 'user_blocked';
     case NoEnrollment = 'no_enrollment';
     case Exhausted = 'exhausted';
+    case OutsideSchedule = 'outside_schedule';
 }

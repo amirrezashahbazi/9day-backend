@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\EnrollmentStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class CourseEnrollment extends Model
@@ -56,6 +57,16 @@ class CourseEnrollment extends Model
     public function transits(): HasMany
     {
         return $this->hasMany(GateTransit::class, 'enrollment_id');
+    }
+
+    public function schedules(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            CourseSchedule::class,
+            'enrollment_schedules',
+            'enrollment_id',
+            'course_schedule_id',
+        )->withTimestamps();
     }
 
     public function isActive(): bool

@@ -37,5 +37,7 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <env name="MELIPAYAMAK_SHARED_TOKEN" value="test-token"/>
+        <env name="MELIPAYAMAK_BODY_ID" value="169479"/>
     </php>
 </phpunit>

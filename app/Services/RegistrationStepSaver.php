@@ -8,6 +8,8 @@ use App\Models\Course;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 
 class RegistrationStepSaver
 {
@@ -24,6 +26,7 @@ class RegistrationStepSaver
             'terms_accepted',
             'course_id',
             'sessions_total',
+            'schedule_ids',
             'federation_inquiry',
             'has_first_degree_relative',
             'relative_mobile',
@@ -109,13 +112,26 @@ class RegistrationStepSaver
         if ($step === 3 && $request->filled('course_id')) {
             $course = Course::query()->findOrFail((int) $request->input('course_id'));
             $sessions = $request->filled('sessions_total') ? (int) $request->input('sessions_total') : null;
+            $scheduleIds = collect($request->input('schedule_ids', []))
+                ->map(fn ($id) => (int) $id)
+                ->filter(fn ($id) => $id > 0)
+                ->values()
+                ->all();
             $actor = $request->user();
-            $this->enrollments->enroll(
-                $user,
-                $course,
-                $sessions,
-                $actor && $actor->id !== $user->id ? $actor : null,
-            );
+            try {
+                $this->enrollments->enroll(
+                    $user,
+                    $course,
+                    $sessions,
+                    $actor && $actor->id !== $user->id ? $actor : null,
+                    null,
+                    $scheduleIds,
+                );
+            } catch (InvalidArgumentException $exception) {
+                throw ValidationException::withMessages([
+                    'schedule_ids' => [$exception->getMessage()],
+                ]);
+            }
         }
 
         $user->load(['province', 'city', 'district', 'introducer', 'kinships.relative']);

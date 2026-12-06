@@ -208,7 +208,7 @@ class User extends Authenticatable
 
     public function isStaff(): bool
     {
-        return $this->hasAnyRole([UserRole::Admin, UserRole::SuperAdmin]);
+        return $this->hasAnyRole([UserRole::Admin, UserRole::SuperAdmin, UserRole::FinanceManager, UserRole::Reporter]);
     }
 
     public function isMember(): bool
@@ -233,7 +233,7 @@ class User extends Authenticatable
         $this->loadMissing('roles');
         $owned = $this->roles->map(fn (Role $role) => $role->name instanceof UserRole ? $role->name->value : (string) $role->name);
 
-        foreach ([UserRole::SuperAdmin, UserRole::Admin, UserRole::LaneRenter, UserRole::Athlete, UserRole::User] as $role) {
+        foreach ([UserRole::SuperAdmin, UserRole::Admin, UserRole::FinanceManager, UserRole::Reporter, UserRole::LaneRenter, UserRole::Athlete, UserRole::User] as $role) {
             if ($owned->contains($role->value)) {
                 return $role->value;
             }

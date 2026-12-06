@@ -23,18 +23,22 @@ class AccessControlWebhookController extends Controller
 
         $result = $gate->process($payload, $request->ip());
 
-        event(new AccessControlLogReceived($result['log'], [
-            'allowed' => $result['allowed'],
-            'reason' => $result['reason'],
-            'user_name' => $result['user_name'],
-            'card_number' => $result['card_number'],
-            'course_title' => $result['course_title'],
-            'sessions_remaining' => $result['sessions_remaining'],
-            'user_id' => $result['user_id'],
-            'enrollment_id' => $result['enrollment_id'],
-            'course_id' => $result['course_id'],
-            'kind' => 'traffic',
-        ]));
+        try {
+            event(new AccessControlLogReceived($result['log'], [
+                'allowed' => $result['allowed'],
+                'reason' => $result['reason'],
+                'user_name' => $result['user_name'],
+                'card_number' => $result['card_number'],
+                'course_title' => $result['course_title'],
+                'sessions_remaining' => $result['sessions_remaining'],
+                'user_id' => $result['user_id'],
+                'enrollment_id' => $result['enrollment_id'],
+                'course_id' => $result['course_id'],
+                'kind' => 'traffic',
+            ]));
+        } catch (\Throwable $exception) {
+            report($exception);
+        }
 
         return response()->json([
             'message' => $result['allowed'] ? 'تردد مجاز ثبت شد.' : 'تردد غیرمجاز ثبت شد.',

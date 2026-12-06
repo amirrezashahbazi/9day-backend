@@ -20,7 +20,7 @@ class CourseEnrollmentController extends Controller
         $this->authorizeActor($request->user(), $user);
 
         $enrollments = CourseEnrollment::query()
-            ->with(['course.type', 'course.field', 'course.level', 'enrolledBy'])
+            ->with(['course.type', 'course.field', 'course.level', 'course.schedules', 'schedules', 'enrolledBy'])
             ->where('user_id', $user->id)
             ->latest('id')
             ->get();
@@ -58,13 +58,24 @@ class CourseEnrollmentController extends Controller
                 ->firstOrFail();
         }
 
-        $enrollment = $enrollments->enroll(
-            $user,
-            $course,
-            $sessions,
-            $request->user(),
-            $renewFrom,
-        );
+        $scheduleIds = collect($request->input('schedule_ids', []))
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->values()
+            ->all();
+
+        try {
+            $enrollment = $enrollments->enroll(
+                $user,
+                $course,
+                $sessions,
+                $request->user(),
+                $renewFrom,
+                $scheduleIds === [] ? null : $scheduleIds,
+            );
+        } catch (\InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
 
         $message = $renewFrom
             ? 'تمدید دوره با رکورد جدید ثبت شد.'

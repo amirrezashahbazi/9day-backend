@@ -6,6 +6,7 @@ use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use Database\Seeders\SuperAdminSeeder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -109,8 +110,12 @@ class SystemUserController extends Controller
 
     public function destroy(Request $request, User $user): JsonResponse
     {
+        $actor = $request->user();
+        if (! $actor?->hasRole(UserRole::SuperAdmin) && $actor?->mobile !== SuperAdminSeeder::MOBILE) {
+            abort(403, 'حذف کاربر فقط برای سوپر ادمین مجاز است.');
+        }
         $this->assertSystemUser($user);
-        if ($request->user()?->id === $user->id) {
+        if ($actor->id === $user->id) {
             return response()->json(['message' => 'نمی‌توانید حساب خودتان را حذف کنید.'], 422);
         }
         $user->delete();

@@ -9,6 +9,7 @@ use App\Models\Course;
 use App\Models\CourseEnrollment;
 use App\Models\CourseField;
 use App\Models\CourseLevel;
+use App\Models\CourseSchedule;
 use App\Models\CourseType;
 use App\Models\GateTransit;
 use App\Models\Lane;
@@ -17,6 +18,7 @@ use App\Models\LaneType;
 use App\Models\User;
 use App\Services\CourseEnrollmentService;
 use App\Services\GateTransitService;
+use Carbon\CarbonImmutable;
 use Database\Seeders\SuperAdminSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -239,6 +241,51 @@ class GateTransitTest extends TestCase
         $this->assertSame(4, $rental->fresh()->sessions_remaining);
     }
 
+    public function test_active_course_wins_when_the_same_card_was_first_used_for_a_lane(): void
+    {
+        $course = $this->makeCourse(3);
+        $holder = $this->makeAthlete('005966947');
+        $holder->forceFill([
+            'first_name' => 'امیررضا',
+            'last_name' => 'شهبازی کارت',
+        ])->save();
+        app(CourseEnrollmentService::class)->enroll($holder, $course, 3, null);
+
+        $newer = $this->makeAthlete('0005966947');
+        $newer->forceFill([
+            'first_name' => 'بدون',
+            'last_name' => 'دوره',
+        ])->save();
+
+        $type = LaneType::query()->firstOrCreate(['name' => 'طولی']);
+        $lane = Lane::query()->create([
+            'lane_type_id' => $type->id,
+            'title' => 'لاین طولی استخر',
+            'fee' => 4500000,
+            'min_people' => 1,
+            'max_people' => 10,
+        ]);
+        $rental = LaneRental::query()->create([
+            'lane_id' => $lane->id,
+            'renter_user_id' => $holder->id,
+            'students_count' => 1,
+            'sessions_total' => 5,
+            'sessions_remaining' => 0,
+            'access_card_number' => '005966947',
+        ]);
+
+        $result = app(GateTransitService::class)->process(['enrollid' => '5966947'], '127.0.0.1');
+
+        $this->assertTrue($result['allowed']);
+        $this->assertSame('allowed', $result['reason']);
+        $this->assertSame($holder->id, $result['user_id']);
+        $this->assertSame('امیررضا شهبازی کارت', $result['user_name']);
+        $this->assertSame('دوره تست گیت', $result['course_title']);
+        $this->assertSame(2, $result['sessions_remaining']);
+        $this->assertSame(0, $rental->fresh()->sessions_remaining);
+        $this->assertNotSame($newer->id, $result['user_id']);
+    }
+
     public function test_dashboard_counts_allowed_and_denied_transits_for_week_and_month(): void
     {
         $this->seed(SuperAdminSeeder::class);
@@ -276,5 +323,68 @@ class GateTransitTest extends TestCase
         $this->withToken($token)->getJson('/api/admin/stats/transits?range=month')
             ->assertOk()
             ->assertJsonCount(30, 'series');
+    }
+
+    public function test_swipe_outside_selected_schedule_is_denied_without_burning_a_session(): void
+    {
+        $course = $this->makeCourse(5);
+        $allowed = CourseSchedule::query()->create([
+            'course_id' => $course->id,
+            'weekday' => 'sat',
+            'starts_at' => '10:00:00',
+            'ends_at' => '12:00:00',
+        ]);
+        CourseSchedule::query()->create([
+            'course_id' => $course->id,
+            'weekday' => 'sat',
+            'starts_at' => '16:00:00',
+            'ends_at' => '18:00:00',
+        ]);
+        $user = $this->makeAthlete('55550090');
+        app(CourseEnrollmentService::class)->enroll($user, $course, 5, null, null, [$allowed->id]);
+
+        // Monday 11:00 Tehran — not in selected Saturday window.
+        CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-03-09 11:00:00', 'Asia/Tehran'));
+        try {
+            $result = app(GateTransitService::class)->process(['enrollid' => '55550090'], '127.0.0.1');
+        } finally {
+            CarbonImmutable::setTestNow();
+        }
+
+        $this->assertFalse($result['allowed']);
+        $this->assertSame('outside_schedule', $result['reason']);
+        $this->assertSame(5, $result['sessions_remaining']);
+        $this->assertSame(5, (int) CourseEnrollment::query()->where('user_id', $user->id)->value('sessions_remaining'));
+    }
+
+    public function test_swipe_inside_selected_schedule_is_allowed(): void
+    {
+        $course = $this->makeCourse(5);
+        $morning = CourseSchedule::query()->create([
+            'course_id' => $course->id,
+            'weekday' => 'sat',
+            'starts_at' => '10:00:00',
+            'ends_at' => '12:00:00',
+        ]);
+        $evening = CourseSchedule::query()->create([
+            'course_id' => $course->id,
+            'weekday' => 'sat',
+            'starts_at' => '16:00:00',
+            'ends_at' => '18:00:00',
+        ]);
+        $user = $this->makeAthlete('55550091');
+        app(CourseEnrollmentService::class)->enroll($user, $course, 5, null, null, [$morning->id, $evening->id]);
+
+        // Saturday 10:30 Tehran.
+        CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-03-07 10:30:00', 'Asia/Tehran'));
+        try {
+            $result = app(GateTransitService::class)->process(['enrollid' => '55550091'], '127.0.0.1');
+        } finally {
+            CarbonImmutable::setTestNow();
+        }
+
+        $this->assertTrue($result['allowed']);
+        $this->assertSame('allowed', $result['reason']);
+        $this->assertSame(4, $result['sessions_remaining']);
     }
 }

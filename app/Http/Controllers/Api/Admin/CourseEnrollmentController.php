@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Admin;
 
+use App\Enums\EnrollmentStatus;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreCourseEnrollmentRequest;
@@ -9,10 +10,9 @@ use App\Http\Resources\CourseEnrollmentResource;
 use App\Models\Course;
 use App\Models\CourseEnrollment;
 use App\Models\User;
-use App\Enums\InvoiceServiceType;
 use App\Http\Resources\InvoiceResource;
+use App\Services\CourseEnrollmentBilling;
 use App\Services\CourseEnrollmentService;
-use App\Services\InvoiceIssuer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -45,7 +45,7 @@ class CourseEnrollmentController extends Controller
         StoreCourseEnrollmentRequest $request,
         User $user,
         CourseEnrollmentService $enrollments,
-        InvoiceIssuer $invoices,
+        CourseEnrollmentBilling $billing,
     ): JsonResponse {
         $this->authorizeActor($request->user(), $user);
 
@@ -78,47 +78,12 @@ class CourseEnrollmentController extends Controller
                 $scheduleIds === [] ? null : $scheduleIds,
             );
 
-            $service = $renewFrom ? InvoiceServiceType::CourseRenew : InvoiceServiceType::CourseEnroll;
-            $sessionsCount = (int) $enrollment->sessions_total;
-            $enrollment->loadMissing('schedules');
-            $scheduleLabel = $enrollment->schedules
-                ->map(function ($row) {
-                    $days = [
-                        'sat' => 'شنبه', 'sun' => 'یکشنبه', 'mon' => 'دوشنبه', 'tue' => 'سه‌شنبه',
-                        'wed' => 'چهارشنبه', 'thu' => 'پنجشنبه', 'fri' => 'جمعه',
-                    ];
-                    $day = $days[$row->weekday] ?? $row->weekday;
-                    $start = substr((string) $row->starts_at, 0, 5);
-                    $end = substr((string) $row->ends_at, 0, 5);
-
-                    return "{$day} {$start}–{$end}";
-                })
-                ->filter()
-                ->implode(' | ');
-            $description = $service->label().' — '.$course->title;
-            if ($sessionsCount) {
-                $description .= " ({$sessionsCount} جلسه)";
-            }
-            if ($scheduleLabel !== '') {
-                $description .= ' — '.$scheduleLabel;
-            }
-            $invoice = $invoices->issue(
+            $invoice = $billing->issueForEnrollment(
                 $user,
-                $service,
-                [[
-                    'description' => $description,
-                    'quantity' => 1,
-                    'unit_amount' => (int) $course->fee,
-                    'meta' => [
-                        'course_id' => $course->id,
-                        'enrollment_id' => $enrollment->id,
-                        'sessions_total' => $sessionsCount,
-                        'schedule_ids' => $enrollment->schedules->pluck('id')->values()->all(),
-                        'schedule_label' => $scheduleLabel !== '' ? $scheduleLabel : null,
-                    ],
-                ]],
-                $request->user(),
+                $course,
                 $enrollment,
+                (bool) $renewFrom,
+                $request->user(),
                 $request->input('discount_code'),
             );
         } catch (\InvalidArgumentException $exception) {
@@ -134,6 +99,52 @@ class CourseEnrollmentController extends Controller
             'enrollment' => new CourseEnrollmentResource($enrollment),
             'invoice' => new InvoiceResource($invoice),
         ], 201);
+    }
+
+    public function addSessions(Request $request, User $user, CourseEnrollmentBilling $billing): JsonResponse
+    {
+        $this->authorizeActor($request->user(), $user);
+
+        $data = $request->validate([
+            'enrollment_id' => ['required', 'integer', 'exists:course_enrollments,id'],
+            'sessions' => ['required', 'integer', 'min:1', 'max:500'],
+        ], [
+            'sessions.min' => 'تعداد جلسات حداقل ۱ است.',
+        ]);
+
+        $enrollment = CourseEnrollment::query()
+            ->with('course')
+            ->where('user_id', $user->id)
+            ->whereKey($data['enrollment_id'])
+            ->firstOrFail();
+
+        if ($enrollment->status !== EnrollmentStatus::Active) {
+            return response()->json(['message' => 'فقط برای دوره فعال می‌توان جلسه اضافه کرد.'], 422);
+        }
+
+        $added = (int) $data['sessions'];
+        $enrollment->forceFill([
+            'sessions_total' => (int) $enrollment->sessions_total + $added,
+            'sessions_remaining' => (int) $enrollment->sessions_remaining + $added,
+        ])->save();
+
+        try {
+            $invoice = $billing->issueForSessionTopUp(
+                $user,
+                $enrollment->course,
+                $enrollment->fresh(['schedules', 'course']),
+                $added,
+                $request->user(),
+            );
+        } catch (\InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        return response()->json([
+            'message' => 'جلسات اضافه شد و فاکتور پرداخت‌نشده صادر گردید.',
+            'enrollment' => new CourseEnrollmentResource($enrollment->fresh(['course.type', 'course.field', 'course.level', 'course.schedules', 'schedules', 'enrolledBy'])),
+            'invoice' => new InvoiceResource($invoice),
+        ]);
     }
 
     private function authorizeActor(?User $actor, User $target): void

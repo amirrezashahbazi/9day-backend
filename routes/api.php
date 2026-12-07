@@ -115,9 +115,17 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::patch('users/{user}/profile', [AdminUserController::class, 'updateProfile'])
             ->whereNumber('user')
             ->middleware('permission:users.update');
-        Route::post('users/{user}/access-card', [AdminAccessCardController::class, 'enroll'])->whereNumber('user');
+        Route::get('users/{user}/access-cards', [AdminAccessCardController::class, 'index'])
+            ->whereNumber('user')
+            ->middleware('permission:users.update,users.create');
+        Route::post('users/{user}/access-card', [AdminAccessCardController::class, 'enroll'])
+            ->whereNumber('user')
+            ->middleware('permission:users.update,users.create');
         Route::get('users/{user}/enrollments', [AdminCourseEnrollmentController::class, 'index'])->whereNumber('user')->middleware('permission:courses.view');
         Route::post('users/{user}/enrollments', [AdminCourseEnrollmentController::class, 'store'])->whereNumber('user')->middleware('permission:courses.manage');
+        Route::post('users/{user}/enrollments/add-sessions', [AdminCourseEnrollmentController::class, 'addSessions'])
+            ->whereNumber('user')
+            ->middleware('permission:courses.manage');
         Route::get('site-settings', [AdminSiteSettingController::class, 'show']);
         Route::put('site-settings', [AdminSiteSettingController::class, 'update']);
 

@@ -52,7 +52,7 @@ class AccessCatalog
         return [
             Permission::UsersView->value => 'فهرست کاربران',
             Permission::UsersCreate->value => 'تعریف کاربر',
-            Permission::UsersUpdate->value => 'تغییر وضعیت کاربر',
+            Permission::UsersUpdate->value => 'تغییر وضعیت / کارت تردد',
             Permission::TimeSlotsManage->value => 'سانس‌ها',
             Permission::LanesManage->value => 'اجاره لاین',
             Permission::ReportsView->value => 'گزارش‌ها',

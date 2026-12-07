@@ -65,9 +65,9 @@ class LaneRentalController extends Controller
         ]);
     }
 
-    public function update(UpdateLaneRentalRequest $request, LaneRental $laneRental): JsonResponse
+    public function update(UpdateLaneRentalRequest $request, LaneRental $laneRental, InvoiceIssuer $invoices): JsonResponse
     {
-        $laneRental->load('lane')->loadCount('members');
+        $laneRental->load('lane', 'renter')->loadCount('members');
         $students = $request->integer('students_count');
         $lane = $laneRental->lane;
         if ($lane && ($students < $lane->min_people || $students > $lane->max_people)) {
@@ -91,7 +91,11 @@ class LaneRentalController extends Controller
             ], 422);
         }
 
+        $previousRemaining = (int) $laneRental->sessions_remaining;
+        $previousTotal = max(1, (int) $laneRental->sessions_total);
         $remaining = $request->integer('sessions_remaining');
+        $addedSessions = max(0, $remaining - $previousRemaining);
+
         $laneRental->forceFill([
             'students_count' => $students,
             'sessions_remaining' => $remaining,
@@ -99,9 +103,38 @@ class LaneRentalController extends Controller
             'access_card_number' => $card,
         ])->save();
 
+        $invoice = null;
+        if ($addedSessions > 0 && $lane && $laneRental->renter) {
+            $unit = (int) max(0, floor(((int) $lane->fee) * $addedSessions / $previousTotal));
+            try {
+                $invoice = $invoices->issue(
+                    $laneRental->renter,
+                    InvoiceServiceType::LaneRental,
+                    [[
+                        'description' => InvoiceServiceType::LaneRental->label().' — افزایش جلسات '.$lane->title.' (+'.$addedSessions.' جلسه)',
+                        'quantity' => 1,
+                        'unit_amount' => $unit,
+                        'meta' => [
+                            'lane_id' => $lane->id,
+                            'lane_rental_id' => $laneRental->id,
+                            'added_sessions' => $addedSessions,
+                            'top_up' => true,
+                        ],
+                    ]],
+                    $request->user(),
+                    $laneRental,
+                );
+            } catch (\InvalidArgumentException $exception) {
+                return response()->json(['message' => $exception->getMessage()], 422);
+            }
+        }
+
         return response()->json([
-            'message' => 'تخصیص لاین به‌روز شد.',
+            'message' => $invoice
+                ? 'تخصیص لاین به‌روز شد و فاکتور پرداخت‌نشده برای جلسات اضافه صادر گردید.'
+                : 'تخصیص لاین به‌روز شد.',
             'rental' => $this->payload($this->loadRental($laneRental)),
+            'invoice' => $invoice ? new InvoiceResource($invoice) : null,
         ]);
     }
 

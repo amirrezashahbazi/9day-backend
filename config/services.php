@@ -52,7 +52,7 @@ return [
     ],
 
     'access_control_device' => [
-        'base_url' => env('ACCESS_CONTROL_DEVICE_URL', 'http://109.122.249.11:7113'),
+        'base_url' => env('ACCESS_CONTROL_DEVICE_URL', 'http://176.97.218.210:7113'),
         'set_user_path' => '/Api/V1/Command/SetUserInfo',
         'timeout' => (int) env('ACCESS_CONTROL_DEVICE_TIMEOUT', 60),
         'backupnum' => 11,

@@ -15,6 +15,7 @@ class RegistrationStepSaver
 {
     public function __construct(
         private CourseEnrollmentService $enrollments,
+        private CourseEnrollmentBilling $billing,
         private FederationMembershipClient $federation,
     ) {
     }
@@ -118,15 +119,20 @@ class RegistrationStepSaver
                 ->values()
                 ->all();
             $actor = $request->user();
+            $staffActor = $actor && $actor->id !== $user->id && $actor->isStaff() ? $actor : null;
             try {
-                $this->enrollments->enroll(
+                $enrollment = $this->enrollments->enroll(
                     $user,
                     $course,
                     $sessions,
-                    $actor && $actor->id !== $user->id ? $actor : null,
+                    $staffActor,
                     null,
                     $scheduleIds,
                 );
+                // Admin/staff registration must create the unpaid invoice immediately.
+                if ($staffActor) {
+                    $this->billing->issueForEnrollment($user, $course, $enrollment, false, $staffActor);
+                }
             } catch (InvalidArgumentException $exception) {
                 throw ValidationException::withMessages([
                     'schedule_ids' => [$exception->getMessage()],

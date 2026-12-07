@@ -8,10 +8,13 @@ use Illuminate\Support\Collection;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\IndexTimeSlotChargesRequest;
 use App\Http\Requests\Admin\StoreTimeSlotChargeRequest;
+use App\Enums\InvoiceServiceType;
+use App\Http\Resources\InvoiceResource;
 use App\Http\Resources\TimeSlotChargeResource;
 use App\Models\TimeSlot;
 use App\Models\TimeSlotCharge;
 use App\Models\User;
+use App\Services\InvoiceIssuer;
 use Illuminate\Http\JsonResponse;
 
 class TimeSlotChargeController extends Controller
@@ -59,28 +62,52 @@ class TimeSlotChargeController extends Controller
         ]);
     }
 
-    public function store(StoreTimeSlotChargeRequest $request, User $user): JsonResponse
+    public function store(StoreTimeSlotChargeRequest $request, User $user, InvoiceIssuer $invoices): JsonResponse
     {
         $slot = TimeSlot::query()->findOrFail($request->integer('time_slot_id'));
+        $label = $this->label($slot);
 
-        $charge = TimeSlotCharge::query()->create([
-            'user_id' => $user->id,
-            'time_slot_id' => $slot->id,
-            'sessions_count' => $request->integer('sessions_count'),
-            'amount' => $request->integer('amount'),
-            'slot_label' => $this->label($slot),
-            'gender' => $slot->gender?->value,
-            'starts_at' => $slot->starts_at,
-            'ends_at' => $slot->ends_at,
-            'period' => $slot->period?->value,
-            'created_by' => $request->user()?->id,
-        ]);
+        try {
+            $charge = TimeSlotCharge::query()->create([
+                'user_id' => $user->id,
+                'time_slot_id' => $slot->id,
+                'sessions_count' => $request->integer('sessions_count'),
+                'amount' => $request->integer('amount'),
+                'slot_label' => $label,
+                'gender' => $slot->gender?->value,
+                'starts_at' => $slot->starts_at,
+                'ends_at' => $slot->ends_at,
+                'period' => $slot->period?->value,
+                'created_by' => $request->user()?->id,
+            ]);
+
+            $invoice = $invoices->issue(
+                $user,
+                InvoiceServiceType::TimeSlot,
+                [[
+                    'description' => InvoiceServiceType::TimeSlot->label().' — '.$label.' ('.$request->integer('sessions_count').' جلسه)',
+                    'quantity' => 1,
+                    'unit_amount' => $request->integer('amount'),
+                    'meta' => [
+                        'time_slot_id' => $slot->id,
+                        'charge_id' => $charge->id,
+                        'sessions_count' => $request->integer('sessions_count'),
+                    ],
+                ]],
+                $request->user(),
+                $charge,
+                $request->input('discount_code'),
+            );
+        } catch (\InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
 
         $charge->load('user');
 
         return response()->json([
-            'message' => 'سانس برای کاربر شارژ شد.',
+            'message' => 'سانس شارژ شد و فاکتور پرداخت‌نشده صادر گردید.',
             'charge' => new TimeSlotChargeResource($charge),
+            'invoice' => new InvoiceResource($invoice),
         ], 201);
     }
 

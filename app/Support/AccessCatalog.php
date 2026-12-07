@@ -21,8 +21,18 @@ class AccessCatalog
                 Permission::CoursesManage,
                 Permission::LanesManage,
                 Permission::TimeSlotsManage,
+                Permission::InvoicesView,
+                Permission::InvoicesManage,
             ],
-            UserRole::FinanceManager, UserRole::Reporter => [
+            UserRole::FinanceManager => [
+                Permission::PanelAccess,
+                Permission::ReportsView,
+                Permission::CoursesView,
+                Permission::InvoicesView,
+                Permission::InvoicesManage,
+                Permission::DiscountsReports,
+            ],
+            UserRole::Reporter => [
                 Permission::PanelAccess,
                 Permission::ReportsView,
                 Permission::CoursesView,
@@ -48,6 +58,10 @@ class AccessCatalog
             Permission::ReportsView->value => 'گزارش‌ها',
             Permission::CoursesView->value => 'مشاهده دوره‌ها',
             Permission::CoursesManage->value => 'تعریف دوره',
+            Permission::InvoicesView->value => 'مشاهده صورتحساب',
+            Permission::InvoicesManage->value => 'مدیریت صورتحساب',
+            Permission::DiscountsManage->value => 'مدیریت کد تخفیف',
+            Permission::DiscountsReports->value => 'گزارش کد تخفیف',
         ];
     }
 }

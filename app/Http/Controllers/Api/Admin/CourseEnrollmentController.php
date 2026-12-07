@@ -9,7 +9,10 @@ use App\Http\Resources\CourseEnrollmentResource;
 use App\Models\Course;
 use App\Models\CourseEnrollment;
 use App\Models\User;
+use App\Enums\InvoiceServiceType;
+use App\Http\Resources\InvoiceResource;
 use App\Services\CourseEnrollmentService;
+use App\Services\InvoiceIssuer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -42,6 +45,7 @@ class CourseEnrollmentController extends Controller
         StoreCourseEnrollmentRequest $request,
         User $user,
         CourseEnrollmentService $enrollments,
+        InvoiceIssuer $invoices,
     ): JsonResponse {
         $this->authorizeActor($request->user(), $user);
 
@@ -73,17 +77,38 @@ class CourseEnrollmentController extends Controller
                 $renewFrom,
                 $scheduleIds === [] ? null : $scheduleIds,
             );
+
+            $service = $renewFrom ? InvoiceServiceType::CourseRenew : InvoiceServiceType::CourseEnroll;
+            $sessionsCount = (int) $enrollment->sessions_total;
+            $invoice = $invoices->issue(
+                $user,
+                $service,
+                [[
+                    'description' => $service->label().' — '.$course->title.($sessionsCount ? " ({$sessionsCount} جلسه)" : ''),
+                    'quantity' => 1,
+                    'unit_amount' => (int) $course->fee,
+                    'meta' => [
+                        'course_id' => $course->id,
+                        'enrollment_id' => $enrollment->id,
+                        'sessions_total' => $sessionsCount,
+                    ],
+                ]],
+                $request->user(),
+                $enrollment,
+                $request->input('discount_code'),
+            );
         } catch (\InvalidArgumentException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
 
         $message = $renewFrom
-            ? 'تمدید دوره با رکورد جدید ثبت شد.'
-            : 'کاربر در دوره ثبت شد.';
+            ? 'تمدید دوره ثبت شد و فاکتور پرداخت‌نشده صادر گردید.'
+            : 'ثبت‌نام در دوره انجام شد و فاکتور پرداخت‌نشده صادر گردید.';
 
         return response()->json([
             'message' => $message,
             'enrollment' => new CourseEnrollmentResource($enrollment),
+            'invoice' => new InvoiceResource($invoice),
         ], 201);
     }
 

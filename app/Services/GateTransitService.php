@@ -86,6 +86,16 @@ class GateTransitService
 
             if ($user && $user->status === UserStatus::Blocked) {
                 $reason = GateTransitReason::UserBlocked;
+            } elseif ($user && app(InvoiceIssuer::class)->userHasBlockingInvoice($user->id)) {
+                $reason = GateTransitReason::UnpaidInvoice;
+                $enrollment = CourseEnrollment::query()
+                    ->with('course')
+                    ->where('user_id', $user->id)
+                    ->where('status', EnrollmentStatus::Active->value)
+                    ->orderByDesc('id')
+                    ->first();
+                $courseTitle = $enrollment?->course?->title;
+                $sessionsRemainingAfter = $enrollment ? (int) $enrollment->sessions_remaining : null;
             } else {
                 if ($user) {
                     $enrollment = CourseEnrollment::query()

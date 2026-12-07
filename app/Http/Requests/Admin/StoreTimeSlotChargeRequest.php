@@ -18,6 +18,7 @@ class StoreTimeSlotChargeRequest extends FormRequest
             'time_slot_id' => ['required', 'integer', Rule::exists('time_slots', 'id')],
             'sessions_count' => ['required', 'integer', 'min:1', 'max:500'],
             'amount' => ['required', 'integer', 'min:0'],
+            'discount_code' => ['nullable', 'string', 'max:40'],
         ];
     }
 

@@ -20,6 +20,7 @@ class StoreCourseEnrollmentRequest extends FormRequest
             'renew_from_id' => ['nullable', 'integer', 'exists:course_enrollments,id'],
             'schedule_ids' => ['nullable', 'array'],
             'schedule_ids.*' => ['integer', 'distinct', Rule::exists('course_schedules', 'id')],
+            'discount_code' => ['nullable', 'string', 'max:40'],
         ];
     }
 

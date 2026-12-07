@@ -2,15 +2,18 @@
 
 namespace App\Http\Controllers\Api\Admin;
 
+use App\Enums\InvoiceServiceType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreLaneRentalRequest;
 use App\Http\Requests\Admin\UpdateLaneRentalRequest;
+use App\Http\Resources\InvoiceResource;
 use App\Models\LaneRentalMember;
 use App\Models\Lane;
 use App\Models\LaneRental;
 use App\Models\User;
+use App\Services\InvoiceIssuer;
 use App\Support\AccessControlPayload;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -123,7 +126,7 @@ class LaneRentalController extends Controller
         ]);
     }
 
-    public function store(StoreLaneRentalRequest $request): JsonResponse
+    public function store(StoreLaneRentalRequest $request, InvoiceIssuer $invoices): JsonResponse
     {
         $lane = Lane::query()->findOrFail($request->integer('lane_id'));
         $students = $request->integer('students_count');
@@ -154,44 +157,74 @@ class LaneRentalController extends Controller
             ], 422);
         }
 
-        $rental = DB::transaction(function () use ($request, $lane, $existing, $students, $card) {
-            $user = $existing ?? new User([
-                'mobile' => $request->string('mobile')->toString(),
-                'first_name' => $request->validated('first_name'),
-                'last_name' => $request->validated('last_name'),
-                'registration_step' => 0,
-                'introduced_by' => $request->user()?->id,
-            ]);
+        try {
+            $rental = DB::transaction(function () use ($request, $lane, $existing, $students, $card, $invoices) {
+                $user = $existing ?? new User([
+                    'mobile' => $request->string('mobile')->toString(),
+                    'first_name' => $request->validated('first_name'),
+                    'last_name' => $request->validated('last_name'),
+                    'registration_step' => 0,
+                    'introduced_by' => $request->user()?->id,
+                ]);
 
-            if (! $existing) {
-                $user->status = UserStatus::Active;
-                $user->phone_verified_at = now();
-                $user->access_granted_at = now();
-                $user->registration_completed_at = now();
-                $user->password = $request->string('password')->toString();
-            }
+                if (! $existing) {
+                    $user->status = UserStatus::Active;
+                    $user->phone_verified_at = now();
+                    $user->access_granted_at = now();
+                    $user->registration_completed_at = now();
+                    $user->password = $request->string('password')->toString();
+                }
 
-            $user->access_card_number = $card;
-            $user->access_card_enrolled_at = now();
-            $user->save();
-            $this->grantRenter($user);
+                $user->access_card_number = $card;
+                $user->access_card_enrolled_at = now();
+                $user->save();
+                $this->grantRenter($user);
 
-            $sessions = $request->integer('sessions_count');
+                $sessions = $request->integer('sessions_count');
 
-            return LaneRental::query()->create([
-                'lane_id' => $lane->id,
-                'renter_user_id' => $user->id,
-                'students_count' => $students,
-                'sessions_total' => $sessions,
-                'sessions_remaining' => $sessions,
-                'access_card_number' => $card,
-                'created_by' => $request->user()?->id,
-            ]);
-        });
+                $rental = LaneRental::query()->create([
+                    'lane_id' => $lane->id,
+                    'renter_user_id' => $user->id,
+                    'students_count' => $students,
+                    'sessions_total' => $sessions,
+                    'sessions_remaining' => $sessions,
+                    'access_card_number' => $card,
+                    'created_by' => $request->user()?->id,
+                ]);
+
+                $invoice = $invoices->issue(
+                    $user,
+                    InvoiceServiceType::LaneRental,
+                    [[
+                        'description' => InvoiceServiceType::LaneRental->label().' — '.$lane->title.' ('.$sessions.' جلسه، ظرفیت '.$students.')',
+                        'quantity' => 1,
+                        'unit_amount' => (int) $lane->fee,
+                        'meta' => [
+                            'lane_id' => $lane->id,
+                            'lane_rental_id' => $rental->id,
+                            'sessions_count' => $sessions,
+                            'students_count' => $students,
+                        ],
+                    ]],
+                    $request->user(),
+                    $rental,
+                    $request->input('discount_code'),
+                );
+
+                $rental->setRelation('issuedInvoice', $invoice);
+
+                return $rental;
+            });
+        } catch (\InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        $invoice = $rental->getRelation('issuedInvoice');
 
         return response()->json([
-            'message' => 'لاین به اجاره‌کننده تخصیص داده شد.',
+            'message' => 'لاین تخصیص داده شد و فاکتور پرداخت‌نشده صادر گردید.',
             'rental' => $this->payload($rental->load(['lane.type', 'renter'])->loadCount('members')),
+            'invoice' => new InvoiceResource($invoice),
         ], 201);
     }
 

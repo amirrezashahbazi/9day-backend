@@ -15,4 +15,8 @@ enum Permission: string
     case LanesManage = 'lanes.manage';
     case LanesMembers = 'lanes.members';
     case TimeSlotsManage = 'time_slots.manage';
+    case InvoicesView = 'invoices.view';
+    case InvoicesManage = 'invoices.manage';
+    case DiscountsManage = 'discounts.manage';
+    case DiscountsReports = 'discounts.reports';
 }

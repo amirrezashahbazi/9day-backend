@@ -10,4 +10,5 @@ enum GateTransitReason: string
     case NoEnrollment = 'no_enrollment';
     case Exhausted = 'exhausted';
     case OutsideSchedule = 'outside_schedule';
+    case UnpaidInvoice = 'unpaid_invoice';
 }

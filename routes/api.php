@@ -6,7 +6,9 @@ use App\Http\Controllers\Api\Admin\AccessCardController as AdminAccessCardContro
 use App\Http\Controllers\Api\Admin\AccessControlLogController as AdminAccessControlLogController;
 use App\Http\Controllers\Api\Admin\CourseController as AdminCourseController;
 use App\Http\Controllers\Api\Admin\CourseEnrollmentController as AdminCourseEnrollmentController;
+use App\Http\Controllers\Api\Admin\DiscountCodeController as AdminDiscountCodeController;
 use App\Http\Controllers\Api\Admin\FederationInquiryController as AdminFederationInquiryController;
+use App\Http\Controllers\Api\Admin\InvoiceController as AdminInvoiceController;
 use App\Http\Controllers\Api\Admin\CourseSettingController as AdminCourseSettingController;
 use App\Http\Controllers\Api\Admin\CourseTaxonomyController as AdminCourseTaxonomyController;
 use App\Http\Controllers\Api\Admin\MobileVerificationController as AdminMobileVerificationController;
@@ -54,7 +56,24 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('reports/transits', [AdminTransitReportController::class, 'index'])->middleware('permission:reports.view');
         Route::get('reports/lane-rentals', [AdminLaneRentalController::class, 'index'])->middleware('permission:reports.view');
         Route::get('reports/lane-rentals/{laneRental}', [AdminLaneRentalController::class, 'show'])->whereNumber('laneRental')->middleware('permission:reports.view');
+        Route::get('reports/course-finance', [AdminInvoiceController::class, 'courseFinance'])->middleware('permission:invoices.view');
+        Route::get('reports/discounts', [AdminDiscountCodeController::class, 'report'])->middleware('permission:discounts.reports');
         Route::get('time-slot-charges', [AdminTimeSlotChargeController::class, 'index'])->middleware('permission:reports.view');
+
+        Route::middleware('permission:invoices.view')->group(function () {
+            Route::get('invoices', [AdminInvoiceController::class, 'index']);
+            Route::get('invoices/{invoice}', [AdminInvoiceController::class, 'show'])->whereNumber('invoice');
+        });
+        Route::middleware('permission:invoices.manage')->group(function () {
+            Route::post('invoices/{invoice}/pending', [AdminInvoiceController::class, 'markPending'])->whereNumber('invoice');
+            Route::post('invoices/{invoice}/pay', [AdminInvoiceController::class, 'markPaid'])->whereNumber('invoice');
+        });
+        Route::middleware('permission:discounts.manage')->group(function () {
+            Route::get('discount-codes', [AdminDiscountCodeController::class, 'index']);
+            Route::post('discount-codes', [AdminDiscountCodeController::class, 'store']);
+            Route::patch('discount-codes/{discountCode}', [AdminDiscountCodeController::class, 'update'])->whereNumber('discountCode');
+            Route::delete('discount-codes/{discountCode}', [AdminDiscountCodeController::class, 'destroy'])->whereNumber('discountCode');
+        });
         Route::middleware('permission:time_slots.manage')->group(function () {
             Route::get('time-slots', [AdminTimeSlotController::class, 'index']);
             Route::post('time-slots', [AdminTimeSlotController::class, 'store']);

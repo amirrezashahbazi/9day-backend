@@ -25,6 +25,7 @@ class StoreLaneRentalRequest extends FormRequest
             'students_count' => ['required', 'integer', 'min:1', 'max:500'],
             'sessions_count' => ['required', 'integer', 'min:1', 'max:500'],
             'access_card_number' => ['required', 'string', 'max:32'],
+            'discount_code' => ['nullable', 'string', 'max:40'],
         ];
     }
 

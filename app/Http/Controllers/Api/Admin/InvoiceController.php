@@ -6,11 +6,15 @@ use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceServiceType;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\InvoiceResource;
+use App\Models\Course;
 use App\Models\Invoice;
+use App\Models\Lane;
+use App\Models\TimeSlot;
 use App\Models\User;
 use App\Services\InvoiceIssuer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 
 class InvoiceController extends Controller
@@ -116,6 +120,26 @@ class InvoiceController extends Controller
         ]);
     }
 
+    public function catalog(Request $request): JsonResponse
+    {
+        $filters = $request->validate([
+            'type' => ['required', Rule::in(['course', 'lane', 'time_slot'])],
+            'q' => ['nullable', 'string', 'max:80'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
+        ]);
+
+        $term = trim((string) ($filters['q'] ?? ''));
+        $limit = (int) ($filters['per_page'] ?? 30);
+
+        $data = match ($filters['type']) {
+            'lane' => $this->laneCatalog($term, $limit),
+            'time_slot' => $this->timeSlotCatalog($term, $limit),
+            default => $this->courseCatalog($term, $limit),
+        };
+
+        return response()->json(['data' => $data]);
+    }
+
     public function storeManual(Request $request, InvoiceIssuer $issuer): JsonResponse
     {
         $data = $request->validate([
@@ -136,6 +160,8 @@ class InvoiceController extends Controller
             'items.*.discount_amount' => ['nullable', 'integer', 'min:0'],
             'items.*.tax_percent' => ['nullable', 'integer', 'min:0', 'max:100'],
             'items.*.course_id' => ['nullable', 'integer', 'exists:courses,id'],
+            'items.*.lane_id' => ['nullable', 'integer', 'exists:lanes,id'],
+            'items.*.time_slot_id' => ['nullable', 'integer', 'exists:time_slots,id'],
             'items.*.schedule_ids' => ['nullable', 'array'],
             'items.*.schedule_ids.*' => ['integer'],
             'items.*.schedule_label' => ['nullable', 'string', 'max:255'],
@@ -169,6 +195,8 @@ class InvoiceController extends Controller
                     'meta' => [
                         'manual' => true,
                         'course_id' => $item['course_id'] ?? null,
+                        'lane_id' => $item['lane_id'] ?? null,
+                        'time_slot_id' => $item['time_slot_id'] ?? null,
                         'schedule_ids' => $item['schedule_ids'] ?? null,
                         'schedule_label' => $item['schedule_label'] ?? null,
                         'notes' => $item['notes'] ?? null,
@@ -261,5 +289,152 @@ class InvoiceController extends Controller
                 'open_amount' => (int) ($totals->open_amount ?? 0),
             ],
         ]);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function courseCatalog(string $term, int $limit): array
+    {
+        $courses = Course::query()
+            ->with(['schedules', 'type', 'field', 'level'])
+            ->when($term !== '', function ($query) use ($term) {
+                $query->where(function ($inner) use ($term) {
+                    $inner->where('title', 'ilike', "%{$term}%")
+                        ->orWhereHas('type', fn ($type) => $type->where('name', 'ilike', "%{$term}%"))
+                        ->orWhereHas('field', fn ($field) => $field->where('name', 'ilike', "%{$term}%"))
+                        ->orWhereHas('level', fn ($level) => $level->where('name', 'ilike', "%{$term}%"));
+                });
+            })
+            ->latest('id')
+            ->limit($limit)
+            ->get();
+
+        return $courses->map(function (Course $course) {
+            $scheduleLabel = $this->schedulePatternLabel($course->schedules);
+            $title = $scheduleLabel ? "{$course->title} — {$scheduleLabel}" : $course->title;
+            $parts = array_filter([
+                number_format((int) $course->fee / 10, 0, '', ',').' تومان',
+                $course->sessions_count ? $course->sessions_count.' جلسه' : null,
+            ]);
+
+            return [
+                'key' => 'course-'.$course->id,
+                'kind' => 'course',
+                'id' => $course->id,
+                'title' => $title,
+                'subtitle' => implode(' · ', $parts),
+                'fee' => (int) $course->fee,
+                'schedule_label' => $scheduleLabel ?: null,
+            ];
+        })->values()->all();
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function laneCatalog(string $term, int $limit): array
+    {
+        $lanes = Lane::query()
+            ->with('type')
+            ->when($term !== '', function ($query) use ($term) {
+                $query->where(function ($inner) use ($term) {
+                    $inner->where('title', 'ilike', "%{$term}%")
+                        ->orWhereHas('type', fn ($type) => $type->where('name', 'ilike', "%{$term}%"));
+                });
+            })
+            ->latest('id')
+            ->limit($limit)
+            ->get();
+
+        return $lanes->map(function (Lane $lane) {
+            $parts = array_filter([
+                $lane->type?->name,
+                number_format((int) $lane->fee / 10, 0, '', ',').' تومان',
+                $lane->min_people.' تا '.$lane->max_people.' نفر',
+            ]);
+
+            return [
+                'key' => 'lane-'.$lane->id,
+                'kind' => 'lane',
+                'id' => $lane->id,
+                'title' => $lane->title,
+                'subtitle' => implode(' · ', $parts),
+                'fee' => (int) $lane->fee,
+                'schedule_label' => null,
+            ];
+        })->values()->all();
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function timeSlotCatalog(string $term, int $limit): array
+    {
+        $slots = TimeSlot::query()
+            ->orderBy('starts_at')
+            ->orderBy('gender')
+            ->get();
+
+        $mapped = $slots->map(function (TimeSlot $slot) {
+            $gender = match ($slot->gender?->value ?? (string) $slot->gender) {
+                'female' => 'بانوان',
+                'male' => 'آقایان',
+                default => '',
+            };
+            $period = match ($slot->period?->value ?? (string) $slot->period) {
+                'morning' => 'صبح',
+                'noon' => 'ظهر',
+                default => '',
+            };
+            $starts = substr((string) $slot->starts_at, 0, 5);
+            $ends = substr((string) $slot->ends_at, 0, 5);
+            $title = trim(implode(' ', array_filter([$gender, "{$starts}-{$ends}", $period])));
+
+            return [
+                'key' => 'slot-'.$slot->id,
+                'kind' => 'time_slot',
+                'id' => $slot->id,
+                'title' => $title !== '' ? $title : "سانس #{$slot->id}",
+                'subtitle' => number_format((int) $slot->fee / 10, 0, '', ',').' تومان',
+                'fee' => (int) $slot->fee,
+                'schedule_label' => null,
+                'search_blob' => mb_strtolower($title.' '.$gender.' '.$period),
+            ];
+        });
+
+        if ($term !== '') {
+            $needle = mb_strtolower($term);
+            $mapped = $mapped->filter(fn (array $row) => str_contains($row['search_blob'], $needle));
+        }
+
+        return $mapped->take($limit)->map(function (array $row) {
+            unset($row['search_blob']);
+
+            return $row;
+        })->values()->all();
+    }
+
+    private function schedulePatternLabel(?Collection $rows): string
+    {
+        if (! $rows || $rows->isEmpty()) {
+            return '';
+        }
+
+        $days = $rows->pluck('weekday')->unique()->values();
+        $even = collect(['sat', 'mon', 'wed']);
+        $odd = collect(['sun', 'tue', 'thu']);
+        if ($days->isNotEmpty() && $days->every(fn ($day) => $even->contains($day))) {
+            return 'روزهای زوج';
+        }
+        if ($days->isNotEmpty() && $days->every(fn ($day) => $odd->contains($day))) {
+            return 'روزهای فرد';
+        }
+
+        $labels = [
+            'sat' => 'شنبه',
+            'sun' => 'یکشنبه',
+            'mon' => 'دوشنبه',
+            'tue' => 'سه‌شنبه',
+            'wed' => 'چهارشنبه',
+            'thu' => 'پنجشنبه',
+            'fri' => 'جمعه',
+        ];
+
+        return $days->map(fn ($day) => $labels[$day] ?? $day)->implode('، ');
     }
 }

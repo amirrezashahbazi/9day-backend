@@ -65,6 +65,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('invoices/{invoice}', [AdminInvoiceController::class, 'show'])->whereNumber('invoice');
         });
         Route::middleware('permission:invoices.manage')->group(function () {
+            Route::get('invoice-catalog', [AdminInvoiceController::class, 'catalog']);
             Route::post('invoices/{invoice}/pending', [AdminInvoiceController::class, 'markPending'])->whereNumber('invoice');
             Route::post('invoices/{invoice}/pay', [AdminInvoiceController::class, 'markPaid'])->whereNumber('invoice');
             Route::post('invoices/manual', [AdminInvoiceController::class, 'storeManual']);

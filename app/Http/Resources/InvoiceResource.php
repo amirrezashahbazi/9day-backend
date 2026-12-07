@@ -23,6 +23,11 @@ class InvoiceResource extends JsonResource
             'tax_amount' => $this->tax_amount,
             'total' => $this->total,
             'pos_amount' => $this->pos_amount,
+            'is_free' => $this->status?->value === 'paid'
+                && (
+                    (int) $this->pos_amount === 0
+                    || str_contains((string) ($this->notes ?? ''), 'ثبت‌نام رایگان')
+                ),
             'pos_terminal' => $this->pos_terminal,
             'transaction_number' => $this->transaction_number,
             'tracking_number' => $this->tracking_number,

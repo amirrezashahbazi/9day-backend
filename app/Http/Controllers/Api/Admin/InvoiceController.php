@@ -91,24 +91,47 @@ class InvoiceController extends Controller
     public function markPaid(Request $request, Invoice $invoice, InvoiceIssuer $issuer): JsonResponse
     {
         $data = $request->validate([
-            'transaction_number' => ['required', 'string', 'max:80'],
-            'tracking_number' => ['required', 'string', 'max:80'],
-            'pos_amount' => ['required', 'integer', 'min:1'],
+            'is_free' => ['sometimes', 'boolean'],
+            'transaction_number' => ['nullable', 'string', 'max:80'],
+            'tracking_number' => ['nullable', 'string', 'max:80'],
+            'pos_amount' => ['nullable', 'integer', 'min:0'],
             'pos_terminal' => ['nullable', 'string', 'max:80'],
-        ], [
-            'transaction_number.required' => 'شماره تراکنش پوز را وارد کنید.',
-            'tracking_number.required' => 'شماره پیگیری پوز را وارد کنید.',
-            'pos_amount.required' => 'مبلغ پرداختی پوز را وارد کنید.',
         ]);
+
+        $isFree = $request->boolean('is_free');
+        $posAmount = $isFree ? 0 : (int) ($data['pos_amount'] ?? -1);
+        if (! $isFree && (! array_key_exists('pos_amount', $data) || $posAmount < 0)) {
+            return response()->json([
+                'message' => 'مبلغ پرداختی پوز را وارد کنید یا ثبت‌نام رایگان را بزنید.',
+                'errors' => ['pos_amount' => ['مبلغ پرداختی پوز را وارد کنید یا ثبت‌نام رایگان را بزنید.']],
+            ], 422);
+        }
+
+        $tx = trim((string) ($data['transaction_number'] ?? ''));
+        $track = trim((string) ($data['tracking_number'] ?? ''));
+        if ($isFree) {
+            $tx = $tx !== '' ? $tx : 'FREE';
+            $track = $track !== '' ? $track : 'FREE';
+        } elseif ($tx === '' || $track === '') {
+            return response()->json([
+                'message' => 'شماره تراکنش و شماره پیگیری پوز را وارد کنید.',
+                'errors' => [
+                    'transaction_number' => $tx === '' ? ['شماره تراکنش پوز را وارد کنید.'] : null,
+                    'tracking_number' => $track === '' ? ['شماره پیگیری پوز را وارد کنید.'] : null,
+                ],
+            ], 422);
+        }
 
         try {
             $updated = $issuer->markPaid(
                 $invoice,
                 $request->user(),
-                $data['transaction_number'],
-                $data['tracking_number'],
-                (int) $data['pos_amount'],
+                $tx,
+                $track,
+                $posAmount,
                 $data['pos_terminal'] ?? null,
+                null,
+                $isFree,
             );
         } catch (\InvalidArgumentException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
@@ -385,10 +408,12 @@ class InvoiceController extends Controller
                 ? $invoice->discountUsage?->created_at?->toIso8601String()
                 : null;
 
+            $resolved = (new InvoiceResource($invoice))->resolve();
+
             return [
-                ...(new InvoiceResource($invoice))->resolve(),
+                ...$resolved,
                 'course_id' => isset($meta['course_id']) ? (int) $meta['course_id'] : null,
-                'course_title' => $meta['course_title'] ?? null,
+                'course_title' => $meta['course_title'] ?? ($invoice->items->first()?->description),
                 'sessions_count' => $sessions,
                 'billing_kind' => $kind,
                 'billing_kind_label' => match ($kind) {

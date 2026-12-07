@@ -194,6 +194,30 @@ class BillingTest extends TestCase
             ->assertJsonPath('meta.total', 2);
     }
 
+    public function test_free_registration_pay_accepts_zero_pos_amount(): void
+    {
+        $this->seed(SuperAdminSeeder::class);
+        $token = $this->staffToken();
+        $course = $this->makeCourse(2_000_000);
+        $athlete = $this->makeAthlete('09125559020', '55559020');
+
+        $created = $this->withToken($token)->postJson("/api/admin/users/{$athlete->id}/enrollments", [
+            'course_id' => $course->id,
+        ])->assertCreated();
+
+        $invoiceId = $created->json('invoice.id');
+        $this->withToken($token)->postJson("/api/admin/invoices/{$invoiceId}/pay", [
+            'is_free' => true,
+        ])->assertOk()
+            ->assertJsonPath('invoice.status', 'paid')
+            ->assertJsonPath('invoice.pos_amount', 0)
+            ->assertJsonPath('invoice.is_free', true);
+
+        $this->withToken($token)->getJson('/api/admin/reports/course-finance?status=success')
+            ->assertOk()
+            ->assertJsonFragment(['is_free' => true]);
+    }
+
     private function makeCourse(int $fee): Course
     {
         $type = CourseType::query()->create(['name' => 'عمومی-'.uniqid()]);

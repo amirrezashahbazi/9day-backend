@@ -169,6 +169,7 @@ class InvoiceIssuer
         int $posAmount,
         ?string $posTerminal = null,
         ?InvoiceStatus $fromPending = null,
+        bool $isFree = false,
     ): Invoice {
         if ($invoice->status === InvoiceStatus::Paid) {
             throw new InvalidArgumentException('این فاکتور قبلاً پرداخت شده است.');
@@ -182,13 +183,25 @@ class InvoiceIssuer
         if ($tx === '' || $track === '') {
             throw new InvalidArgumentException('شماره تراکنش و شماره پیگیری پوز الزامی است.');
         }
+        if ($posAmount < 0) {
+            throw new InvalidArgumentException('مبلغ پرداختی پوز معتبر نیست.');
+        }
+
+        $notes = (string) ($invoice->notes ?? '');
+        if ($isFree || $posAmount === 0) {
+            $posAmount = 0;
+            if (! str_contains($notes, 'ثبت‌نام رایگان')) {
+                $notes = trim($notes === '' ? 'ثبت‌نام رایگان' : $notes.' | ثبت‌نام رایگان');
+            }
+        }
 
         $invoice->forceFill([
             'status' => InvoiceStatus::Paid,
             'transaction_number' => $tx,
             'tracking_number' => $track,
-            'pos_amount' => max(1, $posAmount),
+            'pos_amount' => $posAmount,
             'pos_terminal' => $posTerminal ? trim($posTerminal) : $invoice->pos_terminal,
+            'notes' => $notes !== '' ? $notes : $invoice->notes,
             'paid_at' => now(),
             'paid_by' => $actor->id,
         ])->save();

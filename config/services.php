@@ -43,6 +43,8 @@ return [
     'access_control' => [
         // Minutes before start / after end that a swipe is still accepted.
         'schedule_grace_minutes' => (int) env('ACCESS_SCHEDULE_GRACE_MINUTES', 10),
+        // After an allowed swipe, ignore repeats for this many minutes (no session burn).
+        'swipe_cooldown_minutes' => (int) env('ACCESS_SWIPE_COOLDOWN_MINUTES', 5),
     ],
 
     'melipayamak' => [

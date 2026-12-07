@@ -121,6 +121,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('users/{user}/access-card', [AdminAccessCardController::class, 'enroll'])
             ->whereNumber('user')
             ->middleware('permission:users.update,users.create');
+        Route::delete('users/{user}/access-card', [AdminAccessCardController::class, 'destroy'])
+            ->whereNumber('user')
+            ->middleware('permission:users.update,users.create');
         Route::get('users/{user}/enrollments', [AdminCourseEnrollmentController::class, 'index'])->whereNumber('user')->middleware('permission:courses.view');
         Route::post('users/{user}/enrollments', [AdminCourseEnrollmentController::class, 'store'])->whereNumber('user')->middleware('permission:courses.manage');
         Route::post('users/{user}/enrollments/add-sessions', [AdminCourseEnrollmentController::class, 'addSessions'])

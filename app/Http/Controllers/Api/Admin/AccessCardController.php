@@ -232,6 +232,66 @@ class AccessCardController extends Controller
         ]);
     }
 
+    public function destroy(Request $request, User $user): JsonResponse
+    {
+        if ($user->hasRole(UserRole::SuperAdmin)) {
+            abort(403, 'به این حساب دسترسی ندارید.');
+        }
+
+        $data = $request->validate([
+            'kind' => ['required', 'string', 'in:profile,course_enrollment,lane_rental,time_slot'],
+            'target_id' => ['nullable', 'integer', 'min:1'],
+        ], [
+            'kind.required' => 'نوع کارت مشخص نیست.',
+            'kind.in' => 'نوع کارت معتبر نیست.',
+        ]);
+
+        $kind = $data['kind'];
+        $targetId = isset($data['target_id']) ? (int) $data['target_id'] : null;
+        $clearedCard = null;
+
+        if ($kind === 'course_enrollment') {
+            $enrollment = CourseEnrollment::query()
+                ->whereKey($targetId)
+                ->where('user_id', $user->id)
+                ->firstOrFail();
+            $clearedCard = $enrollment->access_card_number;
+            $enrollment->forceFill(['access_card_number' => null])->save();
+        } elseif ($kind === 'lane_rental') {
+            $rental = LaneRental::query()
+                ->whereKey($targetId)
+                ->where('renter_user_id', $user->id)
+                ->firstOrFail();
+            $clearedCard = $rental->access_card_number;
+            $rental->forceFill(['access_card_number' => null])->save();
+        } elseif (in_array($kind, ['profile', 'time_slot'], true)) {
+            $clearedCard = $user->access_card_number;
+            $user->forceFill([
+                'access_card_number' => null,
+                'access_card_enrolled_at' => null,
+            ])->save();
+
+            // Drop the same number from active enrollments so gate no longer resolves this card.
+            if (is_string($clearedCard) && $clearedCard !== '') {
+                CourseEnrollment::query()
+                    ->where('user_id', $user->id)
+                    ->where('status', EnrollmentStatus::Active->value)
+                    ->where('access_card_number', $clearedCard)
+                    ->update(['access_card_number' => null]);
+            }
+        } else {
+            return response()->json(['message' => 'نوع کارت معتبر نیست.'], 422);
+        }
+
+        $user->loadMissing(['roles.permissions', 'permissions', 'province', 'city', 'district', 'introducer']);
+
+        return response()->json([
+            'message' => 'کارت از کاربر حذف شد و دیگر برای تردد معتبر نیست.',
+            'user' => new UserResource($user),
+            'cleared_card' => $clearedCard,
+        ]);
+    }
+
     private function cardTakenByOther(string $cardNumber, int $userId, string $kind, ?int $targetId): bool
     {
         $canonical = AccessControlPayload::canonicalCard($cardNumber);

@@ -34,11 +34,20 @@ class InvoiceResource extends JsonResource
                 'first_name' => $this->user?->first_name,
                 'last_name' => $this->user?->last_name,
                 'mobile' => $this->user?->mobile,
+                'national_code' => $this->user?->national_code,
             ]),
             'discount_code' => $this->whenLoaded('discountCode', fn () => $this->discountCode ? [
                 'id' => $this->discountCode->id,
                 'code' => $this->discountCode->code,
                 'title' => $this->discountCode->title,
+                'created_at' => $this->discountCode->created_at?->toIso8601String(),
+                'created_by' => ($this->discountCode->relationLoaded('creator') && $this->discountCode->creator)
+                    ? [
+                        'id' => $this->discountCode->creator->id,
+                        'first_name' => $this->discountCode->creator->first_name,
+                        'last_name' => $this->discountCode->creator->last_name,
+                    ]
+                    : null,
             ] : null),
             'issuer' => $this->whenLoaded('issuer', fn () => $this->person($this->issuer)),
             'payer' => $this->whenLoaded('payer', fn () => $this->person($this->payer)),

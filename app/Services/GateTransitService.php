@@ -108,18 +108,23 @@ class GateTransitService
                 }
 
                 if (! $enrollment) {
-                    $rental = $this->consumeLaneRental($cardNumber);
-                    if ($rental === null) {
-                        $reason = $user ? GateTransitReason::NoEnrollment : GateTransitReason::UnknownCard;
+                    if ($this->hasRecentAllowedSwipe($user?->id, $cardNumber)) {
+                        $reason = GateTransitReason::RecentSwipe;
+                        $sessionsRemainingAfter = null;
                     } else {
-                        $allowed = $rental['allowed'];
-                        $reason = $rental['reason'];
-                        $sessionsRemainingAfter = $rental['sessions_remaining'];
-                        $courseTitle = $rental['title'];
-                        if ($rental['user']) {
-                            $user = $rental['user'];
-                            $userName = $rental['user_name'] ?: $userName;
-                            $cardNumber = $cardNumber ?: $user->access_card_number;
+                        $rental = $this->consumeLaneRental($cardNumber);
+                        if ($rental === null) {
+                            $reason = $user ? GateTransitReason::NoEnrollment : GateTransitReason::UnknownCard;
+                        } else {
+                            $allowed = $rental['allowed'];
+                            $reason = $rental['reason'];
+                            $sessionsRemainingAfter = $rental['sessions_remaining'];
+                            $courseTitle = $rental['title'];
+                            if ($rental['user']) {
+                                $user = $rental['user'];
+                                $userName = $rental['user_name'] ?: $userName;
+                                $cardNumber = $cardNumber ?: $user->access_card_number;
+                            }
                         }
                     }
                 } elseif ($enrollment->sessions_remaining < 1) {
@@ -133,6 +138,11 @@ class GateTransitService
                 } elseif (! app(EnrollmentScheduleMatcher::class)->allows($enrollment)) {
                     // Outside the athlete's selected weekday/time windows — do not burn a session.
                     $reason = GateTransitReason::OutsideSchedule;
+                    $courseTitle = $enrollment->course?->title;
+                    $sessionsRemainingAfter = (int) $enrollment->sessions_remaining;
+                } elseif ($this->hasRecentAllowedSwipe($user?->id, $cardNumber)) {
+                    // Double-tap protection (e.g. young children): no session burn, no transit row.
+                    $reason = GateTransitReason::RecentSwipe;
                     $courseTitle = $enrollment->course?->title;
                     $sessionsRemainingAfter = (int) $enrollment->sessions_remaining;
                 } else {
@@ -196,19 +206,23 @@ class GateTransitService
                 'source_ip' => $sourceIp,
             ]);
 
-            $transit = GateTransit::query()->create([
-                'user_id' => $user?->id,
-                'enrollment_id' => $enrollment?->id,
-                'course_id' => $enrollment?->course_id,
-                'access_control_log_id' => $log->id,
-                'card_number' => $cardNumber,
-                'allowed' => $allowed,
-                'reason' => $reason,
-                'sessions_remaining_after' => $sessionsRemainingAfter,
-                'course_title' => $courseTitle,
-                'user_name' => $userName,
-                'source_ip' => $sourceIp,
-            ]);
+            // Cooldown repeats: show on monitor via log, but do not create a transit record.
+            $transit = null;
+            if ($reason !== GateTransitReason::RecentSwipe) {
+                $transit = GateTransit::query()->create([
+                    'user_id' => $user?->id,
+                    'enrollment_id' => $enrollment?->id,
+                    'course_id' => $enrollment?->course_id,
+                    'access_control_log_id' => $log->id,
+                    'card_number' => $cardNumber,
+                    'allowed' => $allowed,
+                    'reason' => $reason,
+                    'sessions_remaining_after' => $sessionsRemainingAfter,
+                    'course_title' => $courseTitle,
+                    'user_name' => $userName,
+                    'source_ip' => $sourceIp,
+                ]);
+            }
 
             return [
                 'log' => $log,
@@ -224,6 +238,30 @@ class GateTransitService
                 'course_id' => $enrollment?->course_id,
             ];
         });
+    }
+
+    private function hasRecentAllowedSwipe(?int $userId, ?string $cardNumber): bool
+    {
+        $minutes = max(1, (int) config('services.access_control.swipe_cooldown_minutes', 5));
+        $since = now()->subMinutes($minutes);
+
+        $query = GateTransit::query()
+            ->where('allowed', true)
+            ->where('created_at', '>=', $since);
+
+        if ($userId) {
+            $query->where('user_id', $userId);
+        } elseif (is_string($cardNumber) && $cardNumber !== '') {
+            $canonical = AccessControlPayload::canonicalCard($cardNumber);
+            if ($canonical === '0') {
+                return false;
+            }
+            $query->whereRaw("ltrim(card_number, '0') = ?", [$canonical]);
+        } else {
+            return false;
+        }
+
+        return $query->exists();
     }
 
     /**

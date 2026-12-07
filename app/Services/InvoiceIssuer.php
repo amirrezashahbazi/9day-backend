@@ -55,7 +55,7 @@ class InvoiceIssuer
 
             $normalized[] = [
                 'row_number' => $index + 1,
-                'description' => trim((string) $line['description']),
+                'description' => mb_substr(trim((string) $line['description']), 0, 255),
                 'quantity' => $qty,
                 'unit_amount' => $unit,
                 'line_total' => $lineTotal,

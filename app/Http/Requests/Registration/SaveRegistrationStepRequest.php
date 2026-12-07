@@ -140,7 +140,13 @@ class SaveRegistrationStepRequest extends FormRequest
                 'relative_relation' => [Rule::requiredIf(fn () => $this->boolean('has_first_degree_relative')), 'nullable', Rule::in(KinshipRelation::values())],
             ],
             3 => [
-                'course_id' => ['required', 'integer', Rule::exists('courses', 'id')->whereNull('deleted_at')],
+                'skip_course' => ['sometimes', 'boolean'],
+                'course_id' => [
+                    Rule::requiredIf(fn () => ! $this->boolean('skip_course')),
+                    'nullable',
+                    'integer',
+                    Rule::exists('courses', 'id')->whereNull('deleted_at'),
+                ],
                 'sessions_total' => ['nullable', 'integer', 'min:1', 'max:500'],
                 'schedule_ids' => ['nullable', 'array'],
                 'schedule_ids.*' => ['integer', 'distinct', Rule::exists('course_schedules', 'id')],

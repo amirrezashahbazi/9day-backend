@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\UserStatus;
 use App\Models\City;
 use App\Models\Course;
+use App\Models\Invoice;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -13,6 +14,8 @@ use InvalidArgumentException;
 
 class RegistrationStepSaver
 {
+    public ?Invoice $lastIssuedInvoice = null;
+
     public function __construct(
         private CourseEnrollmentService $enrollments,
         private CourseEnrollmentBilling $billing,
@@ -110,7 +113,11 @@ class RegistrationStepSaver
             $this->syncKinship($user, $request);
         }
 
-        if ($step === 3 && $request->filled('course_id')) {
+        $this->lastIssuedInvoice = null;
+
+        if ($step === 3 && $request->boolean('skip_course')) {
+            // Admin may skip course enrollment (lane/session-only users).
+        } elseif ($step === 3 && $request->filled('course_id')) {
             $course = Course::query()->findOrFail((int) $request->input('course_id'));
             $sessions = $request->filled('sessions_total') ? (int) $request->input('sessions_total') : null;
             $scheduleIds = collect($request->input('schedule_ids', []))
@@ -131,7 +138,13 @@ class RegistrationStepSaver
                 );
                 // Admin/staff registration must create the unpaid invoice immediately.
                 if ($staffActor) {
-                    $this->billing->issueForEnrollment($user, $course, $enrollment, false, $staffActor);
+                    $this->lastIssuedInvoice = $this->billing->issueForEnrollment(
+                        $user,
+                        $course,
+                        $enrollment,
+                        false,
+                        $staffActor,
+                    );
                 }
             } catch (InvalidArgumentException $exception) {
                 throw ValidationException::withMessages([

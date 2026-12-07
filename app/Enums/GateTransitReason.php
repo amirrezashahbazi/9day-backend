@@ -11,4 +11,5 @@ enum GateTransitReason: string
     case Exhausted = 'exhausted';
     case OutsideSchedule = 'outside_schedule';
     case UnpaidInvoice = 'unpaid_invoice';
+    case RecentSwipe = 'recent_swipe';
 }

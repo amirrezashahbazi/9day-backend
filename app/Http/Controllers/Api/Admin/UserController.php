@@ -16,6 +16,7 @@ use App\Http\Requests\Admin\SaveUserRegistrationStepRequest;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateAccessRequest;
 use App\Http\Requests\Admin\UpdateUserProfileRequest;
+use App\Http\Resources\InvoiceResource;
 use App\Http\Resources\UserResource;
 use App\Models\GateTransit;
 use App\Models\User;
@@ -302,8 +303,15 @@ class UserController extends Controller
         ]);
 
         return response()->json([
-            'message' => $step === 7 ? 'ثبت‌نام کاربر نهایی شد.' : 'این مرحله ذخیره شد.',
+            'message' => $step === 7
+                ? 'ثبت‌نام کاربر نهایی شد.'
+                : ($request->boolean('skip_course') && $step === 3
+                    ? 'ثبت دوره فعلاً رد شد؛ می‌توانید بعداً از پرونده کاربر انجام دهید.'
+                    : 'این مرحله ذخیره شد.'),
             'user' => new UserResource($user),
+            'invoice' => $saver->lastIssuedInvoice
+                ? new InvoiceResource($saver->lastIssuedInvoice->load(['items', 'user', 'discountCode']))
+                : null,
         ]);
     }
 

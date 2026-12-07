@@ -15,6 +15,7 @@ use App\Services\CourseEnrollmentBilling;
 use App\Services\CourseEnrollmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class CourseEnrollmentController extends Controller
 {
@@ -69,23 +70,36 @@ class CourseEnrollmentController extends Controller
             ->all();
 
         try {
-            $enrollment = $enrollments->enroll(
+            [$enrollment, $invoice] = DB::transaction(function () use (
+                $enrollments,
+                $billing,
                 $user,
                 $course,
                 $sessions,
-                $request->user(),
+                $request,
                 $renewFrom,
-                $scheduleIds === [] ? null : $scheduleIds,
-            );
+                $scheduleIds,
+            ) {
+                $enrollment = $enrollments->enroll(
+                    $user,
+                    $course,
+                    $sessions,
+                    $request->user(),
+                    $renewFrom,
+                    $scheduleIds === [] ? null : $scheduleIds,
+                );
 
-            $invoice = $billing->issueForEnrollment(
-                $user,
-                $course,
-                $enrollment,
-                (bool) $renewFrom,
-                $request->user(),
-                $request->input('discount_code'),
-            );
+                $invoice = $billing->issueForEnrollment(
+                    $user,
+                    $course,
+                    $enrollment,
+                    (bool) $renewFrom,
+                    $request->user(),
+                    $request->input('discount_code'),
+                );
+
+                return [$enrollment, $invoice];
+            });
         } catch (\InvalidArgumentException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }

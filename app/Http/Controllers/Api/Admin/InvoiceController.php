@@ -240,27 +240,117 @@ class InvoiceController extends Controller
     {
         $filters = $request->validate([
             'q' => ['nullable', 'string', 'max:80'],
-            'status' => ['nullable', Rule::enum(InvoiceStatus::class)],
+            'status' => ['nullable', 'string', 'in:paid,unpaid,pending_payment,cancelled,success,failed,open'],
+            'service_type' => ['nullable', 'string', 'in:course_enroll,course_renew,all'],
+            'kind' => ['nullable', 'string', 'in:enroll,renew,top_up'],
+            'user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'course_id' => ['nullable', 'integer', 'exists:courses,id'],
+            'schedule_id' => ['nullable', 'integer', 'exists:course_schedules,id'],
+            'schedule_pattern' => ['nullable', 'string', 'in:even,odd,mixed'],
+            'amount_min' => ['nullable', 'integer', 'min:0'],
+            'amount_max' => ['nullable', 'integer', 'min:0'],
+            'has_discount' => ['nullable', 'boolean'],
             'created_from' => ['nullable', 'date_format:Y-m-d'],
             'created_to' => ['nullable', 'date_format:Y-m-d'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
+        $status = $filters['status'] ?? null;
+        $statusMap = match ($status) {
+            'success' => [InvoiceStatus::Paid->value],
+            'failed', 'open' => [InvoiceStatus::Unpaid->value, InvoiceStatus::PendingPayment->value],
+            'paid', 'unpaid', 'pending_payment', 'cancelled' => [$status],
+            default => null,
+        };
+
+        $serviceTypes = match ($filters['service_type'] ?? 'all') {
+            'course_enroll' => ['course_enroll'],
+            'course_renew' => ['course_renew'],
+            default => ['course_enroll', 'course_renew'],
+        };
+
         $query = Invoice::query()
-            ->with(['user', 'discountCode', 'items'])
-            ->whereIn('service_type', ['course_enroll', 'course_renew'])
-            ->when(filled($filters['status'] ?? null), fn ($q) => $q->where('status', $filters['status']))
+            ->with(['user', 'discountCode.creator', 'items', 'discountUsage'])
+            ->whereIn('service_type', $serviceTypes)
+            ->when($statusMap !== null, fn ($q) => $q->whereIn('status', $statusMap))
+            ->when(filled($filters['user_id'] ?? null), fn ($q) => $q->where('user_id', (int) $filters['user_id']))
             ->when(filled($filters['created_from'] ?? null), fn ($q) => $q->whereDate('created_at', '>=', $filters['created_from']))
             ->when(filled($filters['created_to'] ?? null), fn ($q) => $q->whereDate('created_at', '<=', $filters['created_to']))
+            ->when(isset($filters['amount_min']), fn ($q) => $q->where('total', '>=', (int) $filters['amount_min']))
+            ->when(isset($filters['amount_max']), fn ($q) => $q->where('total', '<=', (int) $filters['amount_max']))
+            ->when(array_key_exists('has_discount', $filters) && $filters['has_discount'] !== null, function ($q) use ($filters) {
+                if ($filters['has_discount']) {
+                    $q->where(fn ($inner) => $inner->whereNotNull('discount_code_id')->orWhere('discount_amount', '>', 0));
+                } else {
+                    $q->whereNull('discount_code_id')->where('discount_amount', '<=', 0);
+                }
+            })
+            ->when(filled($filters['course_id'] ?? null), function ($q) use ($filters) {
+                $courseId = (int) $filters['course_id'];
+                $q->whereHas('items', function ($items) use ($courseId) {
+                    $items->where('meta->course_id', $courseId);
+                });
+            })
+            ->when(filled($filters['schedule_id'] ?? null), function ($q) use ($filters) {
+                $scheduleId = (int) $filters['schedule_id'];
+                $q->whereHas('items', function ($items) use ($scheduleId) {
+                    $items->whereJsonContains('meta->schedule_ids', $scheduleId);
+                });
+            })
+            ->when(filled($filters['kind'] ?? null), function ($q) use ($filters) {
+                $kind = $filters['kind'];
+                $q->whereHas('items', function ($items) use ($kind) {
+                    if ($kind === 'top_up') {
+                        $items->where(function ($inner) {
+                            $inner->where('meta->top_up', true)->orWhere('meta->kind', 'top_up');
+                        });
+                    } elseif ($kind === 'enroll') {
+                        $items->where(function ($inner) {
+                            $inner->where('meta->kind', 'enroll')
+                                ->orWhere(function ($legacy) {
+                                    $legacy->whereNull('meta->kind')
+                                        ->whereNull('meta->top_up');
+                                });
+                        });
+                    } else {
+                        $items->where(function ($inner) {
+                            $inner->where('meta->kind', 'renew')
+                                ->orWhere('meta->top_up', true);
+                        });
+                    }
+                });
+            })
+            ->when(filled($filters['schedule_pattern'] ?? null), function ($q) use ($filters) {
+                $pattern = $filters['schedule_pattern'];
+                $q->whereHas('items', function ($items) use ($pattern) {
+                    if ($pattern === 'even') {
+                        $items->where('meta->schedule_pattern', 'روزهای زوج');
+                    } elseif ($pattern === 'odd') {
+                        $items->where('meta->schedule_pattern', 'روزهای فرد');
+                    } else {
+                        $items->where(function ($inner) {
+                            $inner->whereNull('meta->schedule_pattern')
+                                ->orWhereNotIn('meta->schedule_pattern', ['روزهای زوج', 'روزهای فرد']);
+                        });
+                    }
+                });
+            })
             ->when(filled($filters['q'] ?? null), function ($q) use ($filters) {
                 $term = trim($filters['q']);
-                $q->where(function ($inner) use ($term) {
+                $digits = preg_replace('/\D+/', '', $term) ?: null;
+                $q->where(function ($inner) use ($term, $digits) {
                     $inner->where('number', 'ilike', "%{$term}%")
-                        ->orWhereHas('user', function ($user) use ($term) {
+                        ->orWhereHas('user', function ($user) use ($term, $digits) {
                             $user->where('mobile', 'like', "%{$term}%")
                                 ->orWhere('first_name', 'ilike', "%{$term}%")
-                                ->orWhere('last_name', 'ilike', "%{$term}%");
+                                ->orWhere('last_name', 'ilike', "%{$term}%")
+                                ->orWhere('national_code', 'like', '%'.($digits ?? $term).'%');
+                        })
+                        ->orWhereHas('discountCode', fn ($code) => $code->where('code', 'ilike', "%{$term}%"))
+                        ->orWhereHas('items', function ($items) use ($term) {
+                            $items->where('description', 'ilike', "%{$term}%")
+                                ->orWhere('meta->course_title', 'ilike', "%{$term}%");
                         });
                 });
             })
@@ -272,12 +362,50 @@ class InvoiceController extends Controller
             ->selectRaw("
             count(*) as count,
             coalesce(sum(total),0) as total_amount,
+            coalesce(sum(subtotal),0) as subtotal_amount,
+            coalesce(sum(discount_amount),0) as discount_total,
             coalesce(sum(total) filter (where status = 'paid'),0) as paid_amount,
-            coalesce(sum(total) filter (where status in ('unpaid','pending_payment')),0) as open_amount
+            coalesce(sum(total) filter (where status in ('unpaid','pending_payment')),0) as open_amount,
+            count(*) filter (where status = 'paid') as paid_count,
+            count(*) filter (where status in ('unpaid','pending_payment')) as open_count
         ")->first();
 
+        $rows = $page->getCollection()->map(function (Invoice $invoice) {
+            $item = $invoice->items->first();
+            $meta = is_array($item?->meta) ? $item->meta : [];
+            $sessions = (int) ($meta['sessions_total'] ?? $meta['added_sessions'] ?? 0);
+            $kind = ($meta['top_up'] ?? false) || (($meta['kind'] ?? null) === 'top_up')
+                ? 'top_up'
+                : (($meta['kind'] ?? null) === 'renew' || $invoice->service_type?->value === 'course_renew'
+                    ? 'renew'
+                    : 'enroll');
+            $beforeDiscount = (int) $invoice->subtotal;
+            $afterDiscount = (int) $invoice->total;
+            $usageAt = $invoice->relationLoaded('discountUsage')
+                ? $invoice->discountUsage?->created_at?->toIso8601String()
+                : null;
+
+            return [
+                ...(new InvoiceResource($invoice))->resolve(),
+                'course_id' => isset($meta['course_id']) ? (int) $meta['course_id'] : null,
+                'course_title' => $meta['course_title'] ?? null,
+                'sessions_count' => $sessions,
+                'billing_kind' => $kind,
+                'billing_kind_label' => match ($kind) {
+                    'renew' => 'تمدید',
+                    'top_up' => 'افزایش جلسه',
+                    default => 'ثبت‌نام جدید',
+                },
+                'schedule_pattern' => $meta['schedule_pattern'] ?? null,
+                'schedule_label' => $meta['schedule_label'] ?? null,
+                'amount_before_discount' => $beforeDiscount,
+                'amount_after_discount' => $afterDiscount,
+                'discount_used_at' => $usageAt,
+            ];
+        })->values();
+
         return response()->json([
-            'data' => InvoiceResource::collection($page->getCollection())->resolve(),
+            'data' => $rows,
             'meta' => [
                 'current_page' => $page->currentPage(),
                 'last_page' => $page->lastPage(),
@@ -285,8 +413,12 @@ class InvoiceController extends Controller
                 'total' => $page->total(),
                 'count' => (int) ($totals->count ?? 0),
                 'total_amount' => (int) ($totals->total_amount ?? 0),
+                'subtotal_amount' => (int) ($totals->subtotal_amount ?? 0),
+                'discount_total' => (int) ($totals->discount_total ?? 0),
                 'paid_amount' => (int) ($totals->paid_amount ?? 0),
                 'open_amount' => (int) ($totals->open_amount ?? 0),
+                'paid_count' => (int) ($totals->paid_count ?? 0),
+                'open_count' => (int) ($totals->open_count ?? 0),
             ],
         ]);
     }

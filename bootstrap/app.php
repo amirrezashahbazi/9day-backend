@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsurePermission;
 use App\Http\Middleware\EnsureRole;
+use App\Http\Middleware\RejectGateDisplayFromAdmin;
 use App\Http\Middleware\VerifyAccessControlWebhookKey;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
@@ -23,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'role' => EnsureRole::class,
             'permission' => EnsurePermission::class,
+            'reject-gate-display' => RejectGateDisplayFromAdmin::class,
             'access-control-webhook' => VerifyAccessControlWebhookKey::class,
         ]);
     })

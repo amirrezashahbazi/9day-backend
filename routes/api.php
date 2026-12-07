@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AccessControlWebhookController;
 use App\Http\Controllers\Api\CourseCatalogController;
+use App\Http\Controllers\Api\GateDisplayController;
 use App\Http\Controllers\Api\Admin\AccessCardController as AdminAccessCardController;
 use App\Http\Controllers\Api\Admin\AccessControlLogController as AdminAccessControlLogController;
 use App\Http\Controllers\Api\Admin\CourseController as AdminCourseController;
@@ -48,8 +49,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('registration/kin-lookup', [RegistrationController::class, 'lookupKin']);
     Route::get('registration', [RegistrationController::class, 'show']);
     Route::put('registration/steps/{step}', [RegistrationController::class, 'update'])->whereNumber('step');
+    Route::get('gate/display-settings', [GateDisplayController::class, 'settings']);
 
-    Route::middleware('permission:panel.access')->prefix('admin')->group(function () {
+    Route::middleware(['permission:panel.access', 'reject-gate-display'])->prefix('admin')->group(function () {
         Route::get('stats', [AdminUserController::class, 'stats']);
         Route::get('stats/transits', [AdminUserController::class, 'transitStats']);
         Route::get('reports', [AdminUserController::class, 'report'])->middleware('permission:reports.view');

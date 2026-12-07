@@ -30,6 +30,15 @@ class CourseController extends Controller
             ->when(filled($filters['course_field_id'] ?? null), fn ($query) => $query->where('course_field_id', $filters['course_field_id']))
             ->when(filled($filters['course_level_id'] ?? null), fn ($query) => $query->where('course_level_id', $filters['course_level_id']))
             ->when(filled($filters['title'] ?? null), fn ($query) => $query->where('title', 'ilike', '%'.$filters['title'].'%'))
+            ->when(filled($filters['q'] ?? null), function ($query) use ($filters) {
+                $term = trim((string) $filters['q']);
+                $query->where(function ($inner) use ($term) {
+                    $inner->where('title', 'ilike', "%{$term}%")
+                        ->orWhereHas('type', fn ($type) => $type->where('name', 'ilike', "%{$term}%"))
+                        ->orWhereHas('field', fn ($field) => $field->where('name', 'ilike', "%{$term}%"))
+                        ->orWhereHas('level', fn ($level) => $level->where('name', 'ilike', "%{$term}%"));
+                });
+            })
             ->when(filled($filters['enrollments_op'] ?? null) && array_key_exists('enrollments_value', $filters), function ($query) use ($filters) {
                 $value = (int) $filters['enrollments_value'];
                 match ($filters['enrollments_op']) {

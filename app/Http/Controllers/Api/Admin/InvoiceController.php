@@ -119,43 +119,84 @@ class InvoiceController extends Controller
     public function storeManual(Request $request, InvoiceIssuer $issuer): JsonResponse
     {
         $data = $request->validate([
-            'mobile' => ['required', 'string', 'regex:/^09[0-9]{9}$/'],
+            'user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'mobile' => ['nullable', 'string', 'regex:/^09[0-9]{9}$/', 'required_without:user_id'],
             'service_type' => ['required', Rule::enum(InvoiceServiceType::class)],
-            'amount' => ['required', 'integer', 'min:1'],
-            'quantity' => ['nullable', 'integer', 'min:1'],
-            'description' => ['nullable', 'string', 'max:255'],
             'discount_code' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
             'notes' => ['nullable', 'string', 'max:2000'],
+            'tax_percent' => ['nullable', 'integer', 'min:0', 'max:100'],
+            // backward compatible single-line payload
+            'amount' => ['nullable', 'integer', 'min:1'],
+            'quantity' => ['nullable', 'integer', 'min:1'],
+            'description' => ['nullable', 'string', 'max:255'],
+            'items' => ['nullable', 'array', 'min:1'],
+            'items.*.description' => ['required_with:items', 'string', 'max:255'],
+            'items.*.quantity' => ['nullable', 'integer', 'min:1'],
+            'items.*.unit_amount' => ['required_with:items', 'integer', 'min:0'],
+            'items.*.discount_amount' => ['nullable', 'integer', 'min:0'],
+            'items.*.tax_percent' => ['nullable', 'integer', 'min:0', 'max:100'],
+            'items.*.course_id' => ['nullable', 'integer', 'exists:courses,id'],
+            'items.*.schedule_ids' => ['nullable', 'array'],
+            'items.*.schedule_ids.*' => ['integer'],
+            'items.*.schedule_label' => ['nullable', 'string', 'max:255'],
+            'items.*.notes' => ['nullable', 'string', 'max:500'],
         ], [
             'mobile.regex' => 'موبایل باید ۱۱ رقم و با ۰۹ شروع شود.',
-            'amount.required' => 'مبلغ را وارد کنید.',
+            'mobile.required_without' => 'طرف حساب را انتخاب کنید.',
         ]);
 
-        $user = User::query()->where('mobile', $data['mobile'])->first();
+        $user = null;
+        if (! empty($data['user_id'])) {
+            $user = User::query()->find($data['user_id']);
+        } elseif (! empty($data['mobile'])) {
+            $user = User::query()->where('mobile', $data['mobile'])->first();
+        }
         if (! $user) {
-            return response()->json(['message' => 'کاربر با این موبایل پیدا نشد.'], 404);
+            return response()->json(['message' => 'کاربر (طرف حساب) پیدا نشد.'], 404);
         }
 
         $serviceType = InvoiceServiceType::from($data['service_type']);
-        $quantity = (int) ($data['quantity'] ?? 1);
-        $description = $data['description'] ?: $serviceType->label();
+        $lines = [];
+
+        if (! empty($data['items']) && is_array($data['items'])) {
+            foreach ($data['items'] as $item) {
+                $lines[] = [
+                    'description' => $item['description'],
+                    'quantity' => (int) ($item['quantity'] ?? 1),
+                    'unit_amount' => (int) $item['unit_amount'],
+                    'discount_amount' => (int) ($item['discount_amount'] ?? 0),
+                    'tax_percent' => array_key_exists('tax_percent', $item) ? $item['tax_percent'] : null,
+                    'meta' => [
+                        'manual' => true,
+                        'course_id' => $item['course_id'] ?? null,
+                        'schedule_ids' => $item['schedule_ids'] ?? null,
+                        'schedule_label' => $item['schedule_label'] ?? null,
+                        'notes' => $item['notes'] ?? null,
+                    ],
+                ];
+            }
+        } else {
+            if (empty($data['amount'])) {
+                return response()->json(['message' => 'حداقل یک ردیف یا مبلغ وارد کنید.'], 422);
+            }
+            $lines[] = [
+                'description' => $data['description'] ?: $serviceType->label(),
+                'quantity' => (int) ($data['quantity'] ?? 1),
+                'unit_amount' => (int) $data['amount'],
+                'meta' => ['manual' => true],
+            ];
+        }
 
         try {
             $invoice = $issuer->issue(
                 $user,
                 $serviceType,
-                [[
-                    'description' => $description,
-                    'quantity' => $quantity,
-                    'unit_amount' => (int) $data['amount'],
-                    'meta' => [
-                        'manual' => true,
-                    ],
-                ]],
+                $lines,
                 $request->user(),
                 null,
                 $data['discount_code'] ?? null,
                 $data['notes'] ?? null,
+                array_key_exists('tax_percent', $data) ? (int) $data['tax_percent'] : null,
             );
         } catch (\InvalidArgumentException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);

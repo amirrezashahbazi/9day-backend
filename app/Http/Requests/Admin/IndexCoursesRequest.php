@@ -23,6 +23,7 @@ class IndexCoursesRequest extends FormRequest
             'course_field_id' => ['nullable', 'integer', Rule::exists('course_fields', 'id')],
             'course_level_id' => ['nullable', 'integer', Rule::exists('course_levels', 'id')],
             'title' => ['nullable', 'string', 'max:200'],
+            'q' => ['nullable', 'string', 'max:120'],
             'enrollments_op' => ['nullable', Rule::in(['lt', 'gt', 'eq'])],
             'enrollments_value' => ['nullable', 'integer', 'min:0', 'required_with:enrollments_op'],
             'page' => ['nullable', 'integer', 'min:1'],

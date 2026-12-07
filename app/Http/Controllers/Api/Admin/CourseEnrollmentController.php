@@ -80,17 +80,41 @@ class CourseEnrollmentController extends Controller
 
             $service = $renewFrom ? InvoiceServiceType::CourseRenew : InvoiceServiceType::CourseEnroll;
             $sessionsCount = (int) $enrollment->sessions_total;
+            $enrollment->loadMissing('schedules');
+            $scheduleLabel = $enrollment->schedules
+                ->map(function ($row) {
+                    $days = [
+                        'sat' => 'شنبه', 'sun' => 'یکشنبه', 'mon' => 'دوشنبه', 'tue' => 'سه‌شنبه',
+                        'wed' => 'چهارشنبه', 'thu' => 'پنجشنبه', 'fri' => 'جمعه',
+                    ];
+                    $day = $days[$row->weekday] ?? $row->weekday;
+                    $start = substr((string) $row->starts_at, 0, 5);
+                    $end = substr((string) $row->ends_at, 0, 5);
+
+                    return "{$day} {$start}–{$end}";
+                })
+                ->filter()
+                ->implode(' | ');
+            $description = $service->label().' — '.$course->title;
+            if ($sessionsCount) {
+                $description .= " ({$sessionsCount} جلسه)";
+            }
+            if ($scheduleLabel !== '') {
+                $description .= ' — '.$scheduleLabel;
+            }
             $invoice = $invoices->issue(
                 $user,
                 $service,
                 [[
-                    'description' => $service->label().' — '.$course->title.($sessionsCount ? " ({$sessionsCount} جلسه)" : ''),
+                    'description' => $description,
                     'quantity' => 1,
                     'unit_amount' => (int) $course->fee,
                     'meta' => [
                         'course_id' => $course->id,
                         'enrollment_id' => $enrollment->id,
                         'sessions_total' => $sessionsCount,
+                        'schedule_ids' => $enrollment->schedules->pluck('id')->values()->all(),
+                        'schedule_label' => $scheduleLabel !== '' ? $scheduleLabel : null,
                     ],
                 ]],
                 $request->user(),

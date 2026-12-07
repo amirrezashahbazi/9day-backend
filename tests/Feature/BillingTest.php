@@ -121,18 +121,27 @@ class BillingTest extends TestCase
         $token = $this->staffToken();
 
         $athlete = $this->makeAthlete('09125559020', '55559020');
-        $amount = 2_000_000;
-        $serviceType = 'course_enroll';
+        $course = $this->makeCourse(2_000_000);
 
         $created = $this->withToken($token)->postJson('/api/admin/invoices/manual', [
-            'mobile' => $athlete->mobile,
-            'service_type' => $serviceType,
-            'amount' => $amount,
-            'description' => 'فاکتور دستی تست',
+            'user_id' => $athlete->id,
+            'service_type' => 'course_enroll',
+            'items' => [[
+                'description' => 'خصوصی بانوان — شنبه ۰۸:۰۰–۰۹:۰۰',
+                'quantity' => 1,
+                'unit_amount' => 2_000_000,
+                'discount_amount' => 100_000,
+                'tax_percent' => 10,
+                'course_id' => $course->id,
+                'schedule_label' => 'شنبه ۰۸:۰۰–۰۹:۰۰',
+            ]],
         ])->assertCreated();
 
+        // 2_000_000 - 100_000 = 1_900_000 + 10% tax = 2_090_000
         $this->assertSame('unpaid', $created->json('invoice.status'));
-        $this->assertSame($amount, $created->json('invoice.total'));
+        $this->assertSame(2_090_000, $created->json('invoice.total'));
+        $this->assertSame(100_000, $created->json('invoice.discount_amount'));
+        $this->assertSame(190_000, $created->json('invoice.tax_amount'));
     }
 
     public function test_lane_rental_and_time_slot_issue_invoices(): void

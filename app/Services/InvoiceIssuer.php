@@ -18,7 +18,7 @@ use InvalidArgumentException;
 class InvoiceIssuer
 {
     /**
-     * @param  list<array{description: string, quantity?: int, unit_amount: int, meta?: array<string, mixed>}>  $lines
+     * @param  list<array{description: string, quantity?: int, unit_amount: int, discount_amount?: int, tax_percent?: int|null, meta?: array<string, mixed>}>  $lines
      */
     public function issue(
         User $account,
@@ -28,38 +28,98 @@ class InvoiceIssuer
         ?Model $related = null,
         ?string $discountCode = null,
         ?string $notes = null,
+        ?int $taxPercentOverride = null,
     ): Invoice {
         $normalized = [];
+        $subtotal = 0;
+        $lineDiscountTotal = 0;
+        $lineTaxTotal = 0;
+
         foreach (array_values($lines) as $index => $line) {
             $qty = max(1, (int) ($line['quantity'] ?? 1));
             $unit = max(0, (int) $line['unit_amount']);
+            $gross = $qty * $unit;
+            $lineDiscount = max(0, min($gross, (int) ($line['discount_amount'] ?? 0)));
+            $net = $gross - $lineDiscount;
+            $lineTaxPercent = array_key_exists('tax_percent', $line) && $line['tax_percent'] !== null
+                ? max(0, min(100, (int) $line['tax_percent']))
+                : null;
+            $lineTax = $lineTaxPercent === null ? 0 : (int) floor($net * $lineTaxPercent / 100);
+            $lineTotal = $net + $lineTax;
+
+            $meta = is_array($line['meta'] ?? null) ? $line['meta'] : [];
+            $meta['discount_amount'] = $lineDiscount;
+            $meta['tax_percent'] = $lineTaxPercent;
+            $meta['tax_amount'] = $lineTax;
+            $meta['net_amount'] = $net;
+
             $normalized[] = [
                 'row_number' => $index + 1,
                 'description' => trim((string) $line['description']),
                 'quantity' => $qty,
                 'unit_amount' => $unit,
-                'line_total' => $qty * $unit,
-                'meta' => $line['meta'] ?? null,
+                'line_total' => $lineTotal,
+                'meta' => $meta,
             ];
+
+            $subtotal += $gross;
+            $lineDiscountTotal += $lineDiscount;
+            $lineTaxTotal += $lineTax;
         }
+
         if ($normalized === []) {
             throw new InvalidArgumentException('فاکتور باید حداقل یک ردیف داشته باشد.');
         }
 
-        $subtotal = array_sum(array_column($normalized, 'line_total'));
-        $taxRaw = AppSetting::query()->where('key', 'invoice_tax_percent')->value('value');
-        $taxPercent = $taxRaw === null ? 0 : max(0, min(100, (int) $taxRaw));
+        $defaultTaxRaw = AppSetting::query()->where('key', 'invoice_tax_percent')->value('value');
+        $defaultTaxPercent = $defaultTaxRaw === null ? 0 : max(0, min(100, (int) $defaultTaxRaw));
+        $invoiceTaxPercent = $taxPercentOverride !== null
+            ? max(0, min(100, $taxPercentOverride))
+            : $defaultTaxPercent;
 
-        return DB::transaction(function () use ($account, $serviceType, $normalized, $subtotal, $taxPercent, $actor, $related, $discountCode, $notes) {
+        return DB::transaction(function () use (
+            $account,
+            $serviceType,
+            $normalized,
+            $subtotal,
+            $lineDiscountTotal,
+            $lineTaxTotal,
+            $invoiceTaxPercent,
+            $actor,
+            $related,
+            $discountCode,
+            $notes,
+        ) {
             $discount = null;
-            $discountAmount = 0;
+            $codeDiscountAmount = 0;
+            $afterLineDiscount = max(0, $subtotal - $lineDiscountTotal);
+
             if (filled($discountCode)) {
-                $discount = $this->resolveDiscount((string) $discountCode, $serviceType, $subtotal, $account);
-                $discountAmount = $this->discountAmount($discount, $subtotal);
+                $discount = $this->resolveDiscount((string) $discountCode, $serviceType, $afterLineDiscount, $account);
+                $codeDiscountAmount = $this->discountAmount($discount, $afterLineDiscount);
             }
 
+            $discountAmount = $lineDiscountTotal + $codeDiscountAmount;
             $taxable = max(0, $subtotal - $discountAmount);
-            $taxAmount = (int) floor($taxable * $taxPercent / 100);
+
+            // اگر ردیف‌ها مالیات دارند همان را بگیر؛ وگرنه مالیات سطح فاکتور
+            $hasLineTax = collect($normalized)->contains(fn ($row) => (int) (($row['meta']['tax_amount'] ?? 0)) > 0
+                || (($row['meta']['tax_percent'] ?? null) !== null && (int) $row['meta']['tax_percent'] > 0));
+
+            if ($hasLineTax) {
+                // وقتی کد تخفیف روی کل فاکتور اعمال شود، مالیات ردیف‌ها را متناسب کم می‌کنیم
+                if ($codeDiscountAmount > 0 && $afterLineDiscount > 0) {
+                    $ratio = $taxable / $afterLineDiscount;
+                    $taxAmount = (int) floor($lineTaxTotal * $ratio);
+                } else {
+                    $taxAmount = $lineTaxTotal;
+                }
+                $taxPercent = 0;
+            } else {
+                $taxAmount = (int) floor($taxable * $invoiceTaxPercent / 100);
+                $taxPercent = $invoiceTaxPercent;
+            }
+
             $total = $taxable + $taxAmount;
 
             $invoice = Invoice::query()->create([
@@ -92,7 +152,7 @@ class InvoiceIssuer
                     'invoice_id' => $invoice->id,
                     'user_id' => $account->id,
                     'applied_by' => $actor?->id,
-                    'amount' => $discountAmount,
+                    'amount' => $codeDiscountAmount,
                 ]);
                 DiscountCode::query()->whereKey($discount->id)->increment('used_count');
             }

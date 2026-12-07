@@ -54,7 +54,7 @@ class InvoiceIssuer
             $discount = null;
             $discountAmount = 0;
             if (filled($discountCode)) {
-                $discount = $this->resolveDiscount((string) $discountCode, $serviceType, $subtotal);
+                $discount = $this->resolveDiscount((string) $discountCode, $serviceType, $subtotal, $account);
                 $discountAmount = $this->discountAmount($discount, $subtotal);
             }
 
@@ -106,6 +106,7 @@ class InvoiceIssuer
         User $actor,
         string $transactionNumber,
         string $trackingNumber,
+        int $posAmount,
         ?string $posTerminal = null,
         ?InvoiceStatus $fromPending = null,
     ): Invoice {
@@ -126,6 +127,7 @@ class InvoiceIssuer
             'status' => InvoiceStatus::Paid,
             'transaction_number' => $tx,
             'tracking_number' => $track,
+            'pos_amount' => max(1, $posAmount),
             'pos_terminal' => $posTerminal ? trim($posTerminal) : $invoice->pos_terminal,
             'paid_at' => now(),
             'paid_by' => $actor->id,
@@ -152,7 +154,7 @@ class InvoiceIssuer
             ->exists();
     }
 
-    private function resolveDiscount(string $code, InvoiceServiceType $serviceType, int $subtotal): DiscountCode
+    private function resolveDiscount(string $code, InvoiceServiceType $serviceType, int $subtotal, User $account): DiscountCode
     {
         $discount = DiscountCode::query()
             ->whereRaw('upper(code) = ?', [mb_strtoupper(trim($code))])
@@ -172,6 +174,14 @@ class InvoiceIssuer
         }
         if ($discount->min_subtotal !== null && $subtotal < $discount->min_subtotal) {
             throw new InvalidArgumentException('مبلغ فاکتور برای این کد تخفیف کافی نیست.');
+        }
+
+        if ($discount->allowed_mobile) {
+            $allowed = preg_replace('/\D+/', '', (string) $discount->allowed_mobile);
+            $actual = preg_replace('/\D+/', '', (string) $account->mobile);
+            if ($allowed !== '' && $allowed !== $actual) {
+                throw new InvalidArgumentException('این کد تخفیف برای این کاربر معتبر نیست.');
+            }
         }
         $applies = $discount->applies_to;
         if (is_array($applies) && $applies !== [] && ! in_array($serviceType->value, $applies, true)) {
@@ -197,17 +207,15 @@ class InvoiceIssuer
         // جلوگیری از شماره تکراری در صدور همزمان
         DB::select('select pg_advisory_xact_lock(?)', [870_120_007]);
 
-        $prefix = '9D-'.now('Asia/Tehran')->format('Ymd');
         $latest = Invoice::query()
-            ->where('number', 'like', $prefix.'-%')
             ->orderByDesc('id')
             ->lockForUpdate()
             ->value('number');
-        $seq = 1;
-        if (is_string($latest) && preg_match('/-(\d+)$/', $latest, $match)) {
-            $seq = ((int) $match[1]) + 1;
-        }
 
-        return sprintf('%s-%04d', $prefix, $seq);
+        // شماره‌های قبلی ممکن است «9D-...» داشته باشند؛ فقط رقم‌ها را مبنا قرار می‌دهیم.
+        $digits = is_string($latest) ? preg_replace('/\D+/', '', $latest) : '';
+        $seq = $digits !== '' ? ((int) $digits) + 1 : 1;
+
+        return (string) $seq;
     }
 }

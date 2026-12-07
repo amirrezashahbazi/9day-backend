@@ -24,6 +24,7 @@ class DiscountCode extends Model
         'valid_to',
         'is_active',
         'applies_to',
+        'allowed_mobile',
         'created_by',
     ];
 
@@ -39,6 +40,7 @@ class DiscountCode extends Model
             'valid_to' => 'datetime',
             'is_active' => 'boolean',
             'applies_to' => 'array',
+            'allowed_mobile' => 'string',
         ];
     }
 

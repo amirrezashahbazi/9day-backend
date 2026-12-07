@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Enums\InvoiceStatus;
+use App\Enums\InvoiceServiceType;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\InvoiceResource;
 use App\Models\Invoice;
+use App\Models\User;
 use App\Services\InvoiceIssuer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -87,10 +89,12 @@ class InvoiceController extends Controller
         $data = $request->validate([
             'transaction_number' => ['required', 'string', 'max:80'],
             'tracking_number' => ['required', 'string', 'max:80'],
+            'pos_amount' => ['required', 'integer', 'min:1'],
             'pos_terminal' => ['nullable', 'string', 'max:80'],
         ], [
             'transaction_number.required' => 'شماره تراکنش پوز را وارد کنید.',
             'tracking_number.required' => 'شماره پیگیری پوز را وارد کنید.',
+            'pos_amount.required' => 'مبلغ پرداختی پوز را وارد کنید.',
         ]);
 
         try {
@@ -99,6 +103,7 @@ class InvoiceController extends Controller
                 $request->user(),
                 $data['transaction_number'],
                 $data['tracking_number'],
+                (int) $data['pos_amount'],
                 $data['pos_terminal'] ?? null,
             );
         } catch (\InvalidArgumentException $exception) {
@@ -109,6 +114,57 @@ class InvoiceController extends Controller
             'message' => 'پرداخت فاکتور ثبت شد.',
             'invoice' => new InvoiceResource($updated),
         ]);
+    }
+
+    public function storeManual(Request $request, InvoiceIssuer $issuer): JsonResponse
+    {
+        $data = $request->validate([
+            'mobile' => ['required', 'string', 'regex:/^09[0-9]{9}$/'],
+            'service_type' => ['required', Rule::enum(InvoiceServiceType::class)],
+            'amount' => ['required', 'integer', 'min:1'],
+            'quantity' => ['nullable', 'integer', 'min:1'],
+            'description' => ['nullable', 'string', 'max:255'],
+            'discount_code' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+        ], [
+            'mobile.regex' => 'موبایل باید ۱۱ رقم و با ۰۹ شروع شود.',
+            'amount.required' => 'مبلغ را وارد کنید.',
+        ]);
+
+        $user = User::query()->where('mobile', $data['mobile'])->first();
+        if (! $user) {
+            return response()->json(['message' => 'کاربر با این موبایل پیدا نشد.'], 404);
+        }
+
+        $serviceType = InvoiceServiceType::from($data['service_type']);
+        $quantity = (int) ($data['quantity'] ?? 1);
+        $description = $data['description'] ?: $serviceType->label();
+
+        try {
+            $invoice = $issuer->issue(
+                $user,
+                $serviceType,
+                [[
+                    'description' => $description,
+                    'quantity' => $quantity,
+                    'unit_amount' => (int) $data['amount'],
+                    'meta' => [
+                        'manual' => true,
+                    ],
+                ]],
+                $request->user(),
+                null,
+                $data['discount_code'] ?? null,
+                $data['notes'] ?? null,
+            );
+        } catch (\InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        return response()->json([
+            'message' => 'فاکتور دستی ثبت شد و پرداخت‌نشده صادر گردید.',
+            'invoice' => new InvoiceResource($invoice->load(['user', 'items', 'discountCode', 'issuer', 'payer'])),
+        ], 201);
     }
 
     public function courseFinance(Request $request): JsonResponse

@@ -24,6 +24,7 @@ class Invoice extends Model
         'tax_percent',
         'tax_amount',
         'total',
+        'pos_amount',
         'discount_code_id',
         'pos_terminal',
         'transaction_number',
@@ -44,6 +45,7 @@ class Invoice extends Model
             'tax_percent' => 'integer',
             'tax_amount' => 'integer',
             'total' => 'integer',
+            'pos_amount' => 'integer',
             'paid_at' => 'datetime',
         ];
     }

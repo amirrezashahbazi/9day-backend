@@ -22,6 +22,7 @@ class InvoiceResource extends JsonResource
             'tax_percent' => $this->tax_percent,
             'tax_amount' => $this->tax_amount,
             'total' => $this->total,
+            'pos_amount' => $this->pos_amount,
             'pos_terminal' => $this->pos_terminal,
             'transaction_number' => $this->transaction_number,
             'tracking_number' => $this->tracking_number,

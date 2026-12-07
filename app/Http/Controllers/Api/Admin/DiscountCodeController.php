@@ -170,6 +170,7 @@ class DiscountCodeController extends Controller
             'is_active' => ['sometimes', 'boolean'],
             'applies_to' => ['nullable', 'array'],
             'applies_to.*' => ['string', Rule::in($serviceValues)],
+            'allowed_mobile' => ['nullable', 'string', 'max:11'],
         ], [
             'code.required' => 'کد تخفیف را وارد کنید.',
             'code.unique' => 'این کد قبلاً ثبت شده است.',
@@ -194,6 +195,7 @@ class DiscountCodeController extends Controller
             'valid_to' => $row->valid_to?->toIso8601String(),
             'is_active' => $row->is_active,
             'applies_to' => $row->applies_to,
+            'allowed_mobile' => $row->allowed_mobile,
             'created_at' => $row->created_at?->toIso8601String(),
             'creator' => $row->relationLoaded('creator') && $row->creator ? [
                 'id' => $row->creator->id,

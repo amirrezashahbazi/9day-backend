@@ -41,6 +41,7 @@ class BillingTest extends TestCase
         $this->withToken($token)->postJson("/api/admin/invoices/{$invoiceId}/pay", [
             'transaction_number' => 'POS-1001',
             'tracking_number' => 'TRK-1001',
+            'pos_amount' => 1_500_000,
             'pos_terminal' => 'TERM-1',
         ])->assertOk()->assertJsonPath('invoice.status', 'paid');
 
@@ -77,6 +78,61 @@ class BillingTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.0.code', 'SAVE10')
             ->assertJsonPath('data.0.amount', 100_000);
+    }
+
+    public function test_discount_code_allowed_mobile_restriction(): void
+    {
+        $this->seed(SuperAdminSeeder::class);
+        $token = $this->staffToken();
+
+        $allowedMobile = '09125559010';
+        $blockedMobile = '09125559011';
+
+        $allowedAthlete = $this->makeAthlete($allowedMobile, '55559010');
+        $blockedAthlete = $this->makeAthlete($blockedMobile, '55559011');
+
+        $this->withToken($token)->postJson('/api/admin/discount-codes', [
+            'code' => 'USERONLY',
+            'title' => 'کد فقط برای یک نفر',
+            'type' => 'percent',
+            'value' => 10,
+            'allowed_mobile' => $allowedMobile,
+            'is_active' => true,
+        ])->assertCreated();
+
+        $course = $this->makeCourse(1_000_000);
+
+        // کاربر مجاز باید اجازه بگیرد (کیس مثبت)
+        $this->withToken($token)->postJson("/api/admin/users/{$allowedAthlete->id}/enrollments", [
+            'course_id' => $course->id,
+            'discount_code' => 'USERONLY',
+        ])->assertCreated();
+
+        // کاربر غیر مجاز باید خطا بگیرد (کیس منفی)
+        $this->withToken($token)->postJson("/api/admin/users/{$blockedAthlete->id}/enrollments", [
+            'course_id' => $course->id,
+            'discount_code' => 'USERONLY',
+        ])->assertStatus(422)->assertJsonPath('message', 'این کد تخفیف برای این کاربر معتبر نیست.');
+    }
+
+    public function test_manual_invoice_creates_unpaid_invoice(): void
+    {
+        $this->seed(SuperAdminSeeder::class);
+        $token = $this->staffToken();
+
+        $athlete = $this->makeAthlete('09125559020', '55559020');
+        $amount = 2_000_000;
+        $serviceType = 'course_enroll';
+
+        $created = $this->withToken($token)->postJson('/api/admin/invoices/manual', [
+            'mobile' => $athlete->mobile,
+            'service_type' => $serviceType,
+            'amount' => $amount,
+            'description' => 'فاکتور دستی تست',
+        ])->assertCreated();
+
+        $this->assertSame('unpaid', $created->json('invoice.status'));
+        $this->assertSame($amount, $created->json('invoice.total'));
     }
 
     public function test_lane_rental_and_time_slot_issue_invoices(): void

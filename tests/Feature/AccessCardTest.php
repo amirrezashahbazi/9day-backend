@@ -114,6 +114,14 @@ class AccessCardTest extends TestCase
 
         $rental->refresh();
         $this->assertSame('3003003', $rental->access_card_number);
+
+        $this->withToken($token)->deleteJson('/api/admin/users/'.$athlete->id.'/access-card', [
+            'kind' => 'lane_rental',
+            'target_id' => $rental->id,
+        ])->assertOk()->assertJsonPath('cleared_card', '3003003');
+
+        $rental->refresh();
+        $this->assertNull($rental->access_card_number);
     }
 
     public function test_admin_without_permission_cannot_manage_cards(): void

@@ -4,6 +4,7 @@ namespace App\Http\Requests\Admin;
 
 use App\Http\Controllers\Api\Admin\MobileVerificationController;
 use App\Http\Requests\Concerns\RejectsPersianDigits;
+use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
@@ -44,7 +45,7 @@ class StoreUserRequest extends FormRequest
         $name = ['nullable', 'string', 'min:2', 'max:100', 'regex:/^[\p{Arabic}A-Za-z\s\x{200C}]+$/u'];
 
         return [
-            'mobile' => ['required', 'regex:/^09[0-9]{9}$/', Rule::unique('users', 'mobile')->whereNull('deleted_at')],
+            'mobile' => ['required', 'regex:/^09[0-9]{9}$/'],
             'first_name' => $name,
             'last_name' => $name,
             'role' => ['nullable', Rule::in(['user', 'athlete', 'admin'])],
@@ -66,6 +67,13 @@ class StoreUserRequest extends FormRequest
 
             $mobile = $this->string('mobile')->toString();
             if ($mobile === '') {
+                return;
+            }
+
+            $existing = User::query()->where('mobile', $mobile)->first();
+            if ($existing?->blocksNewMemberRegistration()) {
+                $validator->errors()->add('mobile', 'این موبایل قبلاً ثبت شده است.');
+
                 return;
             }
 

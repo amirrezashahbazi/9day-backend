@@ -24,7 +24,8 @@ class MobileVerificationController extends Controller
     {
         $mobile = $request->string('mobile')->toString();
 
-        if (User::query()->where('mobile', $mobile)->exists()) {
+        $existing = User::query()->where('mobile', $mobile)->first();
+        if ($existing?->blocksNewMemberRegistration()) {
             return response()->json([
                 'message' => 'این موبایل قبلاً ثبت شده است.',
                 'errors' => ['mobile' => ['این موبایل قبلاً ثبت شده است.']],
@@ -75,7 +76,8 @@ class MobileVerificationController extends Controller
         $mobile = $request->string('mobile')->toString();
         $code = $request->string('code')->toString();
 
-        if (User::query()->where('mobile', $mobile)->exists()) {
+        $existing = User::query()->where('mobile', $mobile)->first();
+        if ($existing?->blocksNewMemberRegistration()) {
             return response()->json([
                 'message' => 'این موبایل قبلاً ثبت شده است.',
                 'errors' => ['mobile' => ['این موبایل قبلاً ثبت شده است.']],

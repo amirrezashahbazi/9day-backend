@@ -216,6 +216,12 @@ class User extends Authenticatable
         return $this->hasAnyRole(UserRole::members());
     }
 
+    /** موبایل این کاربر جلوی معرفی عضو جدید را می‌گیرد (عضو/ستاد؛ نه فقط اجاره‌کننده لاین). */
+    public function blocksNewMemberRegistration(): bool
+    {
+        return $this->isMember() || $this->isStaff();
+    }
+
     public function courseEnrollments(): \Illuminate\Database\Eloquent\Relations\HasMany
     {
         return $this->hasMany(CourseEnrollment::class);

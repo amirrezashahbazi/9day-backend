@@ -187,6 +187,41 @@ class UserController extends Controller
         $phoneVerified = Cache::pull(MobileVerificationController::cacheKey($mobile), false);
 
         $user = DB::transaction(function () use ($request, $actor, $role, $mobile, $skipPhone, $phoneVerified, $federationInquiry) {
+            $existing = User::query()->where('mobile', $mobile)->first();
+            if ($existing && ! $existing->blocksNewMemberRegistration()) {
+                // اجاره‌کننده لاین (یا کاربر بدون نقش عضو) با همان موبایل را به عضو ارتقا بده.
+                if ($request->filled('first_name')) {
+                    $existing->first_name = $request->input('first_name');
+                }
+                if ($request->filled('last_name')) {
+                    $existing->last_name = $request->input('last_name');
+                }
+                $existing->registration_step = 0;
+                $existing->registration_completed_at = null;
+                $existing->introduced_by = $actor->id;
+                if ($role === UserRole::Admin) {
+                    $existing->password = $request->input('password');
+                }
+                $existing->phone_verified_at = ($federationInquiry || $skipPhone)
+                    ? null
+                    : ($phoneVerified ? now() : $existing->phone_verified_at);
+                $existing->federation_inquiry = $federationInquiry;
+                $existing->federation_inquired_at = $federationInquiry ? now() : $existing->federation_inquired_at;
+                $existing->status = UserStatus::Active;
+                $existing->access_granted_at = $existing->access_granted_at ?? now();
+                $existing->save();
+
+                $roles = $existing->roles
+                    ->map(fn ($item) => $item->name instanceof UserRole ? $item->name->value : (string) $item->name)
+                    ->push($role->value)
+                    ->unique()
+                    ->values()
+                    ->all();
+                $existing->syncRoles($roles);
+
+                return $existing->fresh();
+            }
+
             $user = new User([
                 'mobile' => $mobile,
                 'first_name' => $request->input('first_name'),

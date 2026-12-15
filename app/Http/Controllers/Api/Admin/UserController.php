@@ -390,11 +390,6 @@ class UserController extends Controller
         }
 
         DB::transaction(function () use ($request, $user, $roles) {
-            if (in_array(UserRole::Coach->value, $roles, true) && filled($request->input('password'))) {
-                $user->password = $request->input('password');
-            }
-
-            $user->save();
             $user->syncRoles($roles);
 
             CourseCoachAssignment::query()->where('user_id', $user->id)->delete();

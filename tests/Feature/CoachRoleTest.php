@@ -62,9 +62,10 @@ class CoachRoleTest extends TestCase
             'ends_at' => '11:00:00',
         ]);
 
+        $coach->forceFill(['password' => 'CoachPass1!'])->save();
+
         $this->withToken($token)->putJson('/api/admin/users/'.$coach->id.'/roles', [
             'roles' => ['athlete', 'coach'],
-            'password' => 'CoachPass1!',
             'coach_assignments' => [
                 ['course_id' => $course->id, 'schedule_ids' => [$scheduleA->id]],
             ],
@@ -73,7 +74,6 @@ class CoachRoleTest extends TestCase
         $coach->refresh();
         $this->assertTrue($coach->hasRole(UserRole::Coach));
         $this->assertTrue($coach->hasRole(UserRole::Athlete));
-        $this->assertNotNull($coach->password);
 
         $studentA = User::factory()->create(['mobile' => '09128880002', 'status' => UserStatus::Active]);
         $studentA->syncRoles([UserRole::Athlete]);

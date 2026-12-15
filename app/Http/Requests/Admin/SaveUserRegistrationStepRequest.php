@@ -10,10 +10,18 @@ class SaveUserRegistrationStepRequest extends SaveRegistrationStepRequest
 {
     public function rules(): array
     {
-        if ((int) $this->route('step') === 7) {
+        $step = (int) $this->route('step');
+        if ($step === 7) {
             return [
                 'signature_confirmed' => ['sometimes', 'boolean'],
                 'terms_accepted' => ['sometimes', 'boolean'],
+            ];
+        }
+
+        // Admin profile wizard never enrolls into a course here.
+        if ($step === 3) {
+            return [
+                'skip_course' => ['sometimes', 'boolean'],
             ];
         }
 

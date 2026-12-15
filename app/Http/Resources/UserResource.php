@@ -79,6 +79,15 @@ class UserResource extends JsonResource
                 'last_name' => $this->introducer->last_name,
             ] : null,
             'created_at' => $this->created_at?->toIso8601String(),
+            'has_password' => filled($this->password),
+            'coach_assignments' => $this->whenLoaded('coachAssignments', fn () => $this->coachAssignments->map(fn ($row) => [
+                'course_id' => $row->course_id,
+                'course_schedule_id' => $row->course_schedule_id,
+                'course_title' => $row->relationLoaded('course') ? $row->course?->title : null,
+                'weekday' => $row->relationLoaded('schedule') ? $row->schedule?->weekday : null,
+                'starts_at' => $row->relationLoaded('schedule') ? $row->schedule?->starts_at : null,
+                'ends_at' => $row->relationLoaded('schedule') ? $row->schedule?->ends_at : null,
+            ])->values()),
         ];
     }
 

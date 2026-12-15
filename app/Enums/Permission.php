@@ -19,4 +19,5 @@ enum Permission: string
     case InvoicesManage = 'invoices.manage';
     case DiscountsManage = 'discounts.manage';
     case DiscountsReports = 'discounts.reports';
+    case CoachClasses = 'coach.classes';
 }

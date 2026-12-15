@@ -16,6 +16,9 @@ use App\Http\Requests\Admin\SaveUserRegistrationStepRequest;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateAccessRequest;
 use App\Http\Requests\Admin\UpdateUserProfileRequest;
+use App\Http\Requests\Admin\UpdateUserRolesRequest;
+use App\Models\CourseCoachAssignment;
+use App\Models\CourseSchedule;
 use App\Http\Resources\InvoiceResource;
 use App\Http\Resources\UserResource;
 use App\Models\GateTransit;
@@ -315,7 +318,17 @@ class UserController extends Controller
     public function show(Request $request, User $user): JsonResponse
     {
         $this->assertCanView($request->user(), $user);
-        $user->load(['introducer', 'roles.permissions', 'permissions', 'province', 'city', 'district', 'kinships.relative']);
+        $user->load([
+            'introducer',
+            'roles.permissions',
+            'permissions',
+            'province',
+            'city',
+            'district',
+            'kinships.relative',
+            'coachAssignments.course',
+            'coachAssignments.schedule',
+        ]);
 
         return response()->json([
             'user' => new UserResource($user),
@@ -340,13 +353,95 @@ class UserController extends Controller
         return response()->json([
             'message' => $step === 7
                 ? 'ثبت‌نام کاربر نهایی شد.'
-                : ($request->boolean('skip_course') && $step === 3
-                    ? 'ثبت دوره فعلاً رد شد؛ می‌توانید بعداً از پرونده کاربر انجام دهید.'
+                : ($step === 3
+                    ? 'پرونده ذخیره شد؛ ثبت‌نام در دوره را بعداً از فهرست کاربران انجام دهید.'
                     : 'این مرحله ذخیره شد.'),
             'user' => new UserResource($user),
-            'invoice' => $saver->lastIssuedInvoice
-                ? new InvoiceResource($saver->lastIssuedInvoice->load(['items', 'user', 'discountCode']))
-                : null,
+            'invoice' => null,
+        ]);
+    }
+
+    public function updateRoles(UpdateUserRolesRequest $request, User $user): JsonResponse
+    {
+        $actor = $request->user();
+        if (! $actor->hasRole(UserRole::SuperAdmin) && ! $actor->hasRole(UserRole::Admin)) {
+            abort(403, 'اجازه تغییر نقش ندارید.');
+        }
+        $this->assertCanManage($actor, $user);
+
+        $roles = collect($request->input('roles', []))
+            ->map(fn ($role) => (string) $role)
+            ->reject(fn ($role) => $role === UserRole::SuperAdmin->value)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($actor->hasRole(UserRole::Admin) && ! $actor->hasRole(UserRole::SuperAdmin)) {
+            $roles = array_values(array_intersect($roles, [
+                UserRole::User->value,
+                UserRole::Athlete->value,
+                UserRole::LaneRenter->value,
+                UserRole::Coach->value,
+            ]));
+        }
+
+        if ($roles === []) {
+            return response()->json(['message' => 'حداقل یک نقش معتبر انتخاب کنید.'], 422);
+        }
+
+        DB::transaction(function () use ($request, $user, $roles) {
+            if (in_array(UserRole::Coach->value, $roles, true) && filled($request->input('password'))) {
+                $user->password = $request->input('password');
+            }
+
+            $user->save();
+            $user->syncRoles($roles);
+
+            CourseCoachAssignment::query()->where('user_id', $user->id)->delete();
+            if (! in_array(UserRole::Coach->value, $roles, true)) {
+                return;
+            }
+
+            foreach ($request->input('coach_assignments', []) as $row) {
+                $courseId = (int) $row['course_id'];
+                $scheduleIds = collect($row['schedule_ids'] ?? [])
+                    ->map(fn ($id) => (int) $id)
+                    ->filter(fn ($id) => $id > 0)
+                    ->unique()
+                    ->values();
+                $validIds = CourseSchedule::query()
+                    ->where('course_id', $courseId)
+                    ->whereIn('id', $scheduleIds)
+                    ->pluck('id');
+                foreach ($validIds as $scheduleId) {
+                    CourseCoachAssignment::query()->create([
+                        'user_id' => $user->id,
+                        'course_id' => $courseId,
+                        'course_schedule_id' => (int) $scheduleId,
+                    ]);
+                }
+            }
+        });
+
+        $user->load(['introducer', 'roles.permissions', 'permissions', 'coachAssignments.schedule', 'coachAssignments.course']);
+
+        Log::channel('admin')->info('User roles updated', [
+            'actor_id' => $actor->id,
+            'user_id' => $user->id,
+            'roles' => $roles,
+        ]);
+
+        return response()->json([
+            'message' => 'نقش کاربر به‌روزرسانی شد.',
+            'user' => new UserResource($user),
+            'coach_assignments' => $user->coachAssignments->map(fn (CourseCoachAssignment $row) => [
+                'course_id' => $row->course_id,
+                'course_schedule_id' => $row->course_schedule_id,
+                'course_title' => $row->course?->title,
+                'weekday' => $row->schedule?->weekday,
+                'starts_at' => $row->schedule?->starts_at,
+                'ends_at' => $row->schedule?->ends_at,
+            ])->values(),
         ]);
     }
 

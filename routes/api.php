@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\Admin\TransitReportController as AdminTransitReport
 use App\Http\Controllers\Api\Admin\RoleAccessController as AdminRoleAccessController;
 use App\Http\Controllers\Api\Admin\SystemUserController as AdminSystemUserController;
 use App\Http\Controllers\Api\Admin\TimeSlotController as AdminTimeSlotController;
+use App\Http\Controllers\Api\Admin\CoachClassController as AdminCoachClassController;
 use App\Http\Controllers\Api\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Api\Rent\LaneMemberController as RentLaneMemberController;
 use App\Http\Controllers\Api\Auth\OtpController;
@@ -105,8 +106,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('users/mobile/otp', [AdminMobileVerificationController::class, 'send'])->middleware(['permission:users.create', 'throttle:otp']);
         Route::post('users/mobile/verify', [AdminMobileVerificationController::class, 'confirm'])->middleware(['permission:users.create', 'throttle:otp-verify']);
         Route::post('users/assign-roles', [AdminUserController::class, 'assignRoles']);
+        Route::put('users/{user}/roles', [AdminUserController::class, 'updateRoles'])->whereNumber('user');
         Route::post('users/bulk-delete', [AdminUserController::class, 'destroyMany']);
         Route::delete('users/{user}', [AdminUserController::class, 'destroy'])->whereNumber('user');
+        Route::middleware('permission:coach.classes')->group(function () {
+            Route::get('coach/classes', [AdminCoachClassController::class, 'index']);
+            Route::get('coach/classes/{schedule}/students', [AdminCoachClassController::class, 'students'])->whereNumber('schedule');
+        });
         Route::put('users/{user}/registration/steps/{step}', [AdminUserController::class, 'updateRegistration'])
             ->whereNumber('user')
             ->whereNumber('step')

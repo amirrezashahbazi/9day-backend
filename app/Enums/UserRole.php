@@ -11,6 +11,7 @@ enum UserRole: string
     case User = 'user';
     case Athlete = 'athlete';
     case LaneRenter = 'lane_renter';
+    case Coach = 'coach';
 
     /** @return list<self> */
     public static function members(): array

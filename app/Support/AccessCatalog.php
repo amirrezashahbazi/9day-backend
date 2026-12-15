@@ -40,6 +40,10 @@ class AccessCatalog
             UserRole::LaneRenter => [
                 Permission::LanesMembers,
             ],
+            UserRole::Coach => [
+                Permission::PanelAccess,
+                Permission::CoachClasses,
+            ],
             UserRole::User, UserRole::Athlete => [
                 Permission::RegistrationManage,
             ],
@@ -62,6 +66,7 @@ class AccessCatalog
             Permission::InvoicesManage->value => 'مدیریت صورتحساب',
             Permission::DiscountsManage->value => 'مدیریت کد تخفیف',
             Permission::DiscountsReports->value => 'گزارش کد تخفیف',
+            Permission::CoachClasses->value => 'کلاس‌های مربی',
         ];
     }
 }

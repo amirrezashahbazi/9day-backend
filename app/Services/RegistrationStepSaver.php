@@ -115,8 +115,15 @@ class RegistrationStepSaver
 
         $this->lastIssuedInvoice = null;
 
-        if ($step === 3 && $request->boolean('skip_course')) {
-            // Admin may skip course enrollment (lane/session-only users).
+        $actor = $request->user();
+        $staffActor = $actor && $actor->id !== $user->id && $actor->isStaff() ? $actor : null;
+
+        // Admin/staff profile wizard never enrolls or issues course invoices.
+        // Course registration happens later from the user courses screen.
+        if ($step === 3 && $staffActor) {
+            // no-op
+        } elseif ($step === 3 && $request->boolean('skip_course')) {
+            // Self-registration may skip course enrollment.
         } elseif ($step === 3 && $request->filled('course_id')) {
             $course = Course::query()->findOrFail((int) $request->input('course_id'));
             $sessions = $request->filled('sessions_total') ? (int) $request->input('sessions_total') : null;
@@ -125,27 +132,15 @@ class RegistrationStepSaver
                 ->filter(fn ($id) => $id > 0)
                 ->values()
                 ->all();
-            $actor = $request->user();
-            $staffActor = $actor && $actor->id !== $user->id && $actor->isStaff() ? $actor : null;
             try {
                 $enrollment = $this->enrollments->enroll(
                     $user,
                     $course,
                     $sessions,
-                    $staffActor,
+                    null,
                     null,
                     $scheduleIds,
                 );
-                // Admin/staff registration must create the unpaid invoice immediately.
-                if ($staffActor) {
-                    $this->lastIssuedInvoice = $this->billing->issueForEnrollment(
-                        $user,
-                        $course,
-                        $enrollment,
-                        false,
-                        $staffActor,
-                    );
-                }
             } catch (InvalidArgumentException $exception) {
                 throw ValidationException::withMessages([
                     'schedule_ids' => [$exception->getMessage()],
